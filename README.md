@@ -4,7 +4,7 @@
 > [!Important]
 > **If you have an issue that happens with my GE-Proton build, provided from this repository, that does not happen on Valve's Proton, please do not open a bug report on Valve's bug tracker.**
 >
-> Instead, open an issue on this repository's issue tracker: https://github.com/GloriousEggroll/proton-ge-custom/issues
+> Instead, open an issue on this repository's issue tracker: https://github.com/MainstreamOS/proton-mainstream/issues
 >
 > or contact me on Discord about the issue: https://discord.gg/6y3BdzC
 
@@ -103,8 +103,8 @@ You must have the proper Vulkan drivers and packages installed on your system. V
 An Arch Linux `x86_64` Steam Linux Runtime (`SteamRT4` SLR) package definition is included in [`packaging/arch/`](packaging/arch/):
 
 ```bash
-git clone --recurse-submodules https://github.com/GloriousEggroll/proton-ge-custom
-cd proton-ge-custom/packaging/arch
+git clone --recurse-submodules https://github.com/MainstreamOS/proton-mainstream
+cd proton-mainstream/packaging/arch
 makepkg -si
 ```
 
@@ -474,8 +474,8 @@ Rootless [Podman](https://wiki.archlinux.org/title/Podman) is recommended; [Dock
 1. Clone this repository with submodules:
 
 ```bash
-git clone --recurse-submodules https://github.com/GloriousEggroll/proton-ge-custom
-cd proton-ge-custom
+git clone --recurse-submodules https://github.com/MainstreamOS/proton-mainstream
+cd proton-mainstream
 ```
 
 2. (Optional) Apply any custom Wine patches via `patches/protonprep-valve-staging.sh` before packaging (see [Manual Out-of-Tree SteamRT4 SLR Build](#manual-out-of-tree-steamrt4-slr-build)).
@@ -498,7 +498,7 @@ You can also pass custom container compiler flags via `HOST_CFLAGS` / `HOST_RUST
 
 | Environment Variable | Default | Description |
 | :------------------- | :------ | :---------- |
-| `_srcroot` | `../..` | Path to the local `proton-ge-custom` checkout (resolved relative to `packaging/arch/` if not absolute). |
+| `_srcroot` | `../..` | Path to the local `proton-mainstream` checkout (resolved relative to `packaging/arch/` if not absolute). |
 | `_march` | `nocona` | CPU architecture preset: `nocona` (generic `x86-64`) or `v3` (`x86-64-v3`). |
 | `_host_cflags` / `HOST_CFLAGS` | from `_march` | Explicit container `HOST_CFLAGS` override (kept isolated from host `/etc/makepkg.conf` flags). |
 | `_host_rustflags` / `HOST_RUSTFLAGS` | from `_march` | Explicit container `HOST_RUSTFLAGS` override. |
@@ -529,7 +529,7 @@ The package installs:
 1. Clone this repository by executing:
 
 ```bash
-git clone --recurse-submodules https://github.com/GloriousEggroll/proton-ge-custom
+git clone --recurse-submodules https://github.com/MainstreamOS/proton-mainstream
 ```
 
 2. Drop any custom patches into `patches/`, then open `patches/protonprep-valve-staging.sh` and add a patch line for them under `#WINE CUSTOM PATCHES` in the same way the others are done.
@@ -540,28 +540,28 @@ git clone --recurse-submodules https://github.com/GloriousEggroll/proton-ge-cust
 ./patches/protonprep-valve-staging.sh &> patchlog.txt
 ```
 
-in the main `proton-ge-custom` directory. Open `patchlog.txt` and search for "fail" to make sure no patch failures occurred:
+in the main `proton-mainstream` directory. Open `patchlog.txt` and search for "fail" to make sure no patch failures occurred:
 
 ```bash
 grep -i fail patchlog.txt
 grep -i error patchlog.txt
 ```
 
-4. Create an out-of-tree build directory outside `proton-ge-custom` and configure using `configure.sh`:
+4. Create an out-of-tree build directory outside `proton-mainstream` and configure using `configure.sh`:
 
 ```bash
 mkdir ../build && cd ../build
-../proton-ge-custom/configure.sh --build-name=proton-mainstream --enable-ccache
+../proton-mainstream/configure.sh --build-name=proton-mainstream --enable-ccache
 make redist 2>&1 | tee build.log
 ```
 
 To build with `x86-64-v3` flags (`HOST_CFLAGS` / `HOST_RUSTFLAGS`) or modular `--without-*` / `--enable-wow64` flags:
 
 ```bash
-CFLAGS="-O3 -march=x86-64-v3 -mtune=core-avx2" \
-RUSTFLAGS="-Copt-level=3 -Ctarget-cpu=x86-64-v3" \
-../proton-ge-custom/configure.sh \
-  --build-name=SOME-BUILD-NAME-HERE \
+HOST_CFLAGS="-O3 -march=x86-64-v3 -mtune=core-avx2" \
+HOST_RUSTFLAGS="-Copt-level=3 -Ctarget-cpu=x86-64-v3" \
+../proton-mainstream/configure.sh \
+  --build-name=proton-mainstream \
   --enable-ccache \
   --without-tts \
   --without-extras=dxvk-sarek
@@ -570,7 +570,7 @@ make redist 2>&1 | tee build.log
 
 Available modular `configure.sh` flags include `--enable-ccache`, `--enable-wow64`, `--without-tts`, `--without-nvidia-libs`, `--without-extras=<list|all>`, `--without-vklayers=<list|all>`, and `--container-engine=<podman|docker>` (run `./configure.sh --help` for the full list).
 
-The redistributable build will be placed within the build directory as `SOME-BUILD-NAME-HERE.tar.gz` (and unpacked under `SOME-BUILD-NAME-HERE/`).
+The redistributable build will be placed within the build directory as `proton-mainstream.tar.gz` (and unpacked under `proton-mainstream/`).
 
 ## Enabling
 

@@ -1,12 +1,12 @@
-# Maintainer: proton-ge-custom Arch SLR contributors
+# Maintainer: MainstreamOS contributors
 #
-# Builds GE-Proton from the local repository checkout using the official
+# Builds proton-mainstream from the local repository checkout using the official
 # SteamRT4 Steam Linux Runtime (SLR) SDK container so resulting binaries stay
 # 100% ABI-compatible with SteamRT4 (toolmanifest_x86_64.vdf require_tool_appid
 # "4183110") and strict Easy Anti-Cheat (EAC) / BattlEye anti-cheat.
 #
 # Optional build environment knobs (override via env, e.g. `_march=v3 makepkg -si`):
-#   _srcroot             Path to proton-ge-custom repo root (default: ../.. from packaging/arch)
+#   _srcroot             Path to proton-mainstream repo root (default: ../.. from packaging/arch)
 #   _march               CPU target: nocona (default generic x86-64) or v3 (x86-64-v3)
 #   _host_cflags         Override container HOST_CFLAGS (also honors HOST_CFLAGS env var)
 #   _host_rustflags      Override container HOST_RUSTFLAGS (also honors HOST_RUSTFLAGS env var)
@@ -65,7 +65,7 @@ pkgname=proton-mainstream
 pkgver=11.13
 pkgrel=1
 pkgdesc="Compatibility tool for Steam Play based on GE-Proton with CachyOS SLR extras (proton-mainstream, SteamRT4 Steam Linux Runtime build${_march_label})"
-url="https://github.com/GloriousEggroll/proton-ge-custom"
+url="https://github.com/MainstreamOS/proton-mainstream"
 arch=('x86_64' 'x86_64_v3')
 license=(
   'BSD-3-Clause'
@@ -213,7 +213,7 @@ prepare() {
 
   if [[ ! -x "${_src_dir}/configure.sh" || ! -f "${_src_dir}/Makefile.in" ]]; then
     error "Proton source tree not found at '${_src_dir}'."
-    error "Run makepkg from packaging/arch/ or set _srcroot=/path/to/proton-ge-custom."
+    error "Run makepkg from packaging/arch/ or set _srcroot=/path/to/proton-mainstream."
     return 1
   fi
 
