@@ -1,6 +1,9 @@
-#To enable these settings, name this file "user_settings.py".
-
-#Settings here will take effect for all games run in this Proton version.
+#To enable these settings globally, copy this file to "user_settings.py" in this
+#Proton directory (takes effect for all games run with this Proton version).
+#
+#For per-game / per-prefix overrides, place a "user_settings.py" file directly
+#in the game's compatdata directory ($STEAM_COMPAT_DATA_PATH/user_settings.py).
+#Precedence: launch environment variables > per-prefix user_settings.py > global user_settings.py.
 
 user_settings = {
     #By default, logs are saved to $HOME/steam-<STEAM_GAME_ID>.log, overwriting any previous log with that name.
@@ -52,4 +55,34 @@ user_settings = {
 
     #Disable futex-based in-process synchronization primitives
 #    "PROTON_NO_FSYNC": "1",
+
+    #Use the dxvk-low-latency fork for improved D3D9/10/11 frame pacing (opt-in)
+#    "PROTON_DXVK_LOWLATENCY": "1",
+
+    #Use the vkd3d-low-latency fork for improved D3D12 frame pacing (opt-in)
+#    "PROTON_VKD3D_LOWLATENCY": "1",
+
+    #Use the dxvk-sarek fork for older GPUs without Vulkan 1.3 support (opt-in;
+    #uses async shader compilation - avoid with EAC/BattlEye anti-cheat games)
+#    "PROTON_DXVK_SAREK": "1",
+
+    #Use D7VK (or dxvk-sarek when PROTON_DXVK_SAREK=1) ddraw.dll for D3D7-or-older games
+    #(alias for PROTON_USE_D7VK)
+#    "PROTON_D7VK_DDRAW": "1",
+
+    #Automatically upgrade FidelityFX 3.1 SDK DLLs (set to "1" or a specific version)
+#    "PROTON_FFX3_UPGRADE": "1",
+
+    #Automatically upgrade FidelityFX 4.x SDK DLLs (set to "1" or a specific version)
+#    "PROTON_FFX4_UPGRADE": "1",
+
+    #Enable automatic OptiScaler injection (opt-in; avoid with anti-cheat games)
+#    "PROTON_USE_OPTISCALER": "1",
+
+    #Enable per-game local shader cache under the Steam library shadercache directory
+#    "PROTON_LOCAL_SHADER_CACHE": "1",
+
+    #Disable lsteamclient and Proton's steam.exe stub to run native Windows Steam in-prefix
+    #(opt-in; keep disabled for EAC/BattlEye anti-cheat compatibility)
+#    "PROTON_NATIVE_STEAM": "1",
 }

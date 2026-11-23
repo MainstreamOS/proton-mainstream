@@ -24,15 +24,8 @@ SHELL := /bin/bash
 #   BUILD_NAME      - Name of the build for manifests etc.
 #   STEAMRT_IMAGE   - Name of the docker image to use for building
 #
-TARGET_ARCH ?= x86_64
-
-ifeq ($(TARGET_ARCH),x86_64)
-	STEAMRT_IMAGE ?= registry.gitlab.steamos.cloud/proton/steamrt4/sdk/x86_64:4.0.20260714.251823-0
-else ifeq ($(TARGET_ARCH),arm64)
-	STEAMRT_IMAGE ?= registry.gitlab.steamos.cloud/proton/steamrt4/sdk/arm64-llvm:4.0.20260714.251823-0
-else
-	ARCHS := $(error Unknown TARGET_ARCH=$(TARGET_ARCH))
-endif
+TARGET_ARCH := x86_64
+STEAMRT_IMAGE ?= registry.gitlab.steamos.cloud/proton/steamrt4/sdk/x86_64:4.0.20260714.251823-0
 
 ifeq ($(SRCDIR),)
 	foo := $(error SRCDIR not set, do not include Makefile.in directly, run ./configure.sh to generate Makefile)
@@ -46,18 +39,20 @@ DST_BASE := $(OBJ)/dist
 DST_DIR := $(DST_BASE)/files
 DST_LIBDIR := $(DST_DIR)/lib
 DIST_PREFIX := $(DST_DIR)/share/default_pfx/
-DIST_PREFIX_ARM64 := $(DST_DIR)/share/default_pfx_arm64/
 DIST_VERSION := $(DST_BASE)/version
 DEPLOY_DIR := ./deploy
 REDIST_DIR := ./redist
 
-i386_CFLAGS    := -mstackrealign -march=nocona -mtune=core-avx2 -mfpmath=sse
-x86_64_CFLAGS  := -mcmodel=small -march=nocona -mtune=core-avx2 -mfpmath=sse
-aarch64_CFLAGS := -march=armv8.2-a -mtune=cortex-x3
-arm64ec_CFLAGS := -march=armv8.2-a -mtune=cortex-x3
+HOST_CFLAGS      ?= -O2 -march=nocona -mtune=core-avx2
+CCOS_CFLAGS      := $(HOST_CFLAGS) -pipe
+i386_CFLAGS      := -mstackrealign $(CCOS_CFLAGS) -mfpmath=sse
+x86_64_CFLAGS    := -mcmodel=small $(CCOS_CFLAGS) -mfpmath=sse
+HOST_RUSTFLAGS   ?= -Copt-level=3 -Ctarget-cpu=nocona
+i386_RUSTFLAGS   := $(HOST_RUSTFLAGS)
+x86_64_RUSTFLAGS := $(HOST_RUSTFLAGS)
 
-CFLAGS  = -O2 -fwrapv -fno-strict-aliasing
-CFLAGS += -ggdb -ffunction-sections -fdata-sections -fno-omit-frame-pointer
+CFLAGS  = -fwrapv -fno-strict-aliasing
+CFLAGS += -ffunction-sections -fdata-sections -fno-omit-frame-pointer
 CFLAGS += -ffile-prefix-map=$(CCACHE_BASEDIR)=.
 
 ifneq ($(SUPPRESS_WARNINGS),)
@@ -70,16 +65,10 @@ $(DST_DIR):
 ifeq ($(CONTAINER),1) # inside the container
 
 HOST_ARCH := $(shell uname -m)
-ARCHS := i386-windows x86_64-windows
+ARCHS := i386-windows x86_64-windows x86_64-unix
 
-TARGET_ARCH ?= x86_64
-
-ifeq ($(TARGET_ARCH),x86_64)
-	ARCHS += i386-unix x86_64-unix
-else ifeq ($(TARGET_ARCH),arm64)
-	ARCHS += aarch64-unix aarch64-windows arm64ec-windows
-else
-	ARCHS := $(error Unknown TARGET_ARCH=$(TARGET_ARCH))
+ifneq ($(ENABLE_WOW64),1)
+	ARCHS += i386-unix
 endif
 
 unix_ARCHS = $(subst -unix,,$(filter %-unix,$(ARCHS)))
@@ -87,8 +76,6 @@ windows_ARCHS = $(subst -windows,,$(filter %-windows,$(ARCHS)))
 
 i386_SOURCE_DATE_EPOCH := $(BASE_SOURCE_DATE_EPOCH)
 x86_64_SOURCE_DATE_EPOCH := $(shell expr $(BASE_SOURCE_DATE_EPOCH) - 10)
-aarch64_SOURCE_DATE_EPOCH := $(shell expr $(BASE_SOURCE_DATE_EPOCH) - 20)
-arm64ec_SOURCE_DATE_EPOCH := $(shell expr $(BASE_SOURCE_DATE_EPOCH) - 30)
 
 ifeq ($(shell cc --version|grep 'clang'),)
 	# GCC-specific flags
@@ -98,12 +85,20 @@ ifeq ($(shell cc --version|grep 'clang'),)
 	TOOLCHAIN_PREFIX :=
 	OBJCOPY_FLAGS  := -p
 	MINGW_TYPE := gcc
+	i386_CFLAGS += -mno-avx -mno-avx2 -mno-avx512f
+	i386_CFLAGS += -fvect-cost-model=cheap
+	x86_64_CFLAGS += -mno-avx -mno-avx2 -mno-avx512f
+	x86_64_CFLAGS += -fvect-cost-model=cheap
+	i386_SANITY_FLAGS := -mpreferred-stack-boundary=2
 else
 	# CLANG-specific flags
 	TOOLCHAIN_PREFIX := llvm-
 	OBJCOPY_FLAGS  :=
 	MINGW_TYPE := clang
 	# TODO: move this to a configure option
+	i386_CFLAGS += -mno-avx512f
+	x86_64_CFLAGS += -mno-avx512f
+	i386_SANITY_FLAGS := -mstack-alignment=4
 endif
 
 OBJCOPY := $(TOOLCHAIN_PREFIX)objcopy
@@ -112,10 +107,14 @@ ifneq ($(UNSTRIPPED_BUILD),)
     STRIP :=
     INSTALL_PROGRAM_FLAGS :=
     MESON_STRIP_ARG :=
+    CFLAGS += -ggdb
 else
     STRIP := $(TOOLCHAIN_PREFIX)strip
     INSTALL_PROGRAM_FLAGS := -s
     MESON_STRIP_ARG := --strip
+ifeq ($(shell cc --version|grep 'clang'),)
+    CFLAGS += -s
+endif
 endif
 
 # all, all-dist and dist are basically synonyms
@@ -157,7 +156,6 @@ DAV1D_MESON_ARGS = \
 $(eval $(call rules-source,dav1d,$(SRCDIR)/dav1d))
 $(eval $(call rules-meson,dav1d,i386,unix))
 $(eval $(call rules-meson,dav1d,x86_64,unix))
-$(eval $(call rules-meson,dav1d,aarch64,unix))
 
 
 ##
@@ -172,7 +170,6 @@ LIBSOUP_MESON_ARGS = \
 $(eval $(call rules-source,libsoup,$(SRCDIR)/libsoup))
 $(eval $(call rules-meson,libsoup,i386,unix))
 $(eval $(call rules-meson,libsoup,x86_64,unix))
-$(eval $(call rules-meson,libsoup,aarch64,unix))
 
 
 ##
@@ -188,7 +185,6 @@ LIBXML2_MESON_ARGS := \
 $(eval $(call rules-source,libxml2,$(SRCDIR)/libxml2))
 $(eval $(call rules-meson,libxml2,i386,unix))
 $(eval $(call rules-meson,libxml2,x86_64,unix))
-$(eval $(call rules-meson,libxml2,aarch64,unix))
 
 
 ##
@@ -207,18 +203,6 @@ LIBXKBCOMMON_DEPENDS = libxml2
 $(eval $(call rules-source,libxkbcommon,$(SRCDIR)/libxkbcommon))
 $(eval $(call rules-meson,libxkbcommon,i386,unix))
 $(eval $(call rules-meson,libxkbcommon,x86_64,unix))
-$(eval $(call rules-meson,libxkbcommon,aarch64,unix))
-
-
-##
-## wayland-protocols
-##
-
-WAYLAND_PROTOCOLS_MESON_ARGS := \
-	-Dtests=false
-
-$(eval $(call rules-source,wayland-protocols,$(SRCDIR)/wayland-protocols))
-$(eval $(call rules-meson,wayland-protocols,aarch64,unix))
 
 
 ##
@@ -239,7 +223,6 @@ LIBPCAP_CONFIGURE_ARGS := \
 $(eval $(call rules-source,libpcap,$(SRCDIR)/libpcap))
 $(eval $(call rules-configure,libpcap,i386,unix))
 $(eval $(call rules-configure,libpcap,x86_64,unix))
-$(eval $(call rules-configure,libpcap,aarch64,unix))
 
 ##
 ## sbc
@@ -257,7 +240,6 @@ SBC_CONFIGURE_ARGS := \
 $(eval $(call rules-source,sbc,$(SRCDIR)/sbc))
 $(eval $(call rules-configure,sbc,i386,unix))
 $(eval $(call rules-configure,sbc,x86_64,unix))
-$(eval $(call rules-configure,sbc,aarch64,unix))
 
 ##
 ## graphene
@@ -266,7 +248,6 @@ $(eval $(call rules-configure,sbc,aarch64,unix))
 $(eval $(call rules-source,graphene,$(SRCDIR)/graphene))
 $(eval $(call rules-meson,graphene,i386,unix))
 $(eval $(call rules-meson,graphene,x86_64,unix))
-$(eval $(call rules-meson,graphene,aarch64,unix))
 
 ##
 ## FFmpeg
@@ -288,12 +269,10 @@ XZ_CONFIGURE_ARGS := \
 $(eval $(call rules-source,xz,$(SRCDIR)/xz))
 $(eval $(call rules-configure,xz,i386,unix))
 $(eval $(call rules-configure,xz,x86_64,unix))
-$(eval $(call rules-configure,xz,aarch64,unix))
 
 $(eval $(call rules-source,bzip2,$(SRCDIR)/bzip2))
 $(eval $(call create-rules-common,bzip2,BZIP2,i386,unix))
 $(eval $(call create-rules-common,bzip2,BZIP2,x86_64,unix))
-$(eval $(call create-rules-common,bzip2,BZIP2,aarch64,unix))
 
 $(OBJ)/.bzip2-%-configure:
 	@echo ":: configuring bzip2-$*..." >&2
@@ -320,7 +299,6 @@ $(OBJ)/.bzip2-%-build:
 
 $(eval $(call rules-source,pipewire-alsa,$(SRCDIR)/pipewire/pipewire-alsa/alsa-plugins))
 $(eval $(call create-rules-common,pipewire-alsa,PIPEWIRE_ALSA,x86_64,unix))
-$(eval $(call create-rules-common,pipewire-alsa,PIPEWIRE_ALSA,aarch64,unix))
 
 $(OBJ)/.pipewire-alsa-post-source:
 	patch -d "$(PIPEWIRE_ALSA_SRC)" -Np1 -i "$(realpath $(SRCDIR)/patches/pipewire/0001-alsa-pcm-support-aux-channel-map.patch)"
@@ -328,10 +306,6 @@ $(OBJ)/.pipewire-alsa-post-source:
 
 $(OBJ)/.pipewire-alsa-x86_64-configure:
 	@echo ":: configuring pipewire-alsa-x86_64..." >&2
-	touch $@
-
-$(OBJ)/.pipewire-alsa-aarch64-configure:
-	@echo ":: configuring pipewire-alsa-aarch64..." >&2
 	touch $@
 
 $(OBJ)/.pipewire-alsa-x86_64-build:
@@ -346,20 +320,6 @@ $(OBJ)/.pipewire-alsa-x86_64-build:
 	    "$(PIPEWIRE_ALSA_SRC)/pcm_pipewire.c" \
 	    $$("$(x86_64-unix_TARGET)-pkg-config" --libs alsa libpipewire-0.3 libspa-0.2) \
 	    $(x86_64_LDFLAGS) $(LDFLAGS)
-	touch $@
-
-$(OBJ)/.pipewire-alsa-aarch64-build:
-	@echo ":: building pipewire-alsa-aarch64..." >&2
-	mkdir -p "$(PIPEWIRE_ALSA_aarch64_LIBDIR)/$(aarch64-unix_LIBDIR)/alsa-lib"
-	env $(PIPEWIRE_ALSA_aarch64_ENV) \
-	    "$(aarch64-unix_TARGET)-gcc" -shared -fPIC -DPIC \
-	    $$("$(aarch64-unix_TARGET)-pkg-config" --cflags alsa libpipewire-0.3 libspa-0.2) \
-	    $(aarch64_CFLAGS) $(CFLAGS) \
-	    -Wl,-soname,libasound_module_pcm_pipewire.so \
-	    -o "$(PIPEWIRE_ALSA_aarch64_LIBDIR)/$(aarch64-unix_LIBDIR)/alsa-lib/libasound_module_pcm_pipewire.so" \
-	    "$(PIPEWIRE_ALSA_SRC)/pcm_pipewire.c" \
-	    $$("$(aarch64-unix_TARGET)-pkg-config" --libs alsa libpipewire-0.3 libspa-0.2) \
-	    $(aarch64_LDFLAGS) $(LDFLAGS)
 	touch $@
 
 FFMPEG_DEPENDS = bzip2 dav1d xz
@@ -392,15 +352,9 @@ FFMPEG_x86_64-unix_CONFIGURE_ARGS := \
 	--arch=x86_64 \
 	--target-os=linux
 
-FFMPEG_aarch64-unix_CONFIGURE_ARGS := \
-	--cross-prefix=aarch64-linux-gnu- \
-	--arch=aarch64 \
-	--target-os=linux
-
 $(eval $(call rules-source,ffmpeg,$(SRCDIR)/ffmpeg))
 $(eval $(call rules-configure,ffmpeg,i386,unix))
 $(eval $(call rules-configure,ffmpeg,x86_64,unix))
-$(eval $(call rules-configure,ffmpeg,aarch64,unix))
 
 $(OBJ)/.ffmpeg-%-configure: $(MAKEFILE_LIST)
 
@@ -413,8 +367,6 @@ $(OBJ)/.ffmpeg-%-configure: $(MAKEFILE_LIST)
 $(eval $(call rules-source,vulkan-headers,$(SRCDIR)/Vulkan-Headers))
 $(eval $(call rules-cmake,vulkan-headers,i386,windows))
 $(eval $(call rules-cmake,vulkan-headers,x86_64,windows))
-$(eval $(call rules-cmake,vulkan-headers,aarch64,windows))
-$(eval $(call rules-cmake,vulkan-headers,arm64ec,windows))
 
 
 ##
@@ -424,8 +376,6 @@ $(eval $(call rules-cmake,vulkan-headers,arm64ec,windows))
 $(eval $(call rules-source,spirv-headers,$(SRCDIR)/SPIRV-Headers))
 $(eval $(call rules-cmake,spirv-headers,i386,windows))
 $(eval $(call rules-cmake,spirv-headers,x86_64,windows))
-$(eval $(call rules-cmake,spirv-headers,aarch64,windows))
-$(eval $(call rules-cmake,spirv-headers,arm64ec,windows))
 
 
 ##
@@ -435,7 +385,14 @@ $(eval $(call rules-cmake,spirv-headers,arm64ec,windows))
 $(eval $(call rules-source,glslang,$(SRCDIR)/glslang))
 $(eval $(call rules-cmake,glslang,i386,unix))
 $(eval $(call rules-cmake,glslang,x86_64,unix))
-$(eval $(call rules-cmake,glslang,aarch64,unix))
+
+$(OBJ)/.glslang-post-source:
+	if [ -d "$(SRC)/patches/glslang" ]; then \
+	    while IFS= read -r p; do \
+	        patch -d "$(GLSLANG_SRC)" -Np1 -i "$$p" || exit 1; \
+	    done < <(find "$(SRC)/patches/glslang" -name "*.patch" | sort); \
+	fi
+	touch $@
 
 
 ##
@@ -444,17 +401,9 @@ $(eval $(call rules-cmake,glslang,aarch64,unix))
 
 LSTEAMCLIENT_DEPENDS = wine
 
-ifeq ($(TARGET_ARCH),arm64)
-# Wine's ARM64X build installs its PE import libraries under the aarch64 build tree.
-LSTEAMCLIENT_i386_LIBFLAGS = -L$(WINE_aarch64_LIBDIR)/wine/i386-windows
-LSTEAMCLIENT_x86_64_LIBFLAGS = -L$(WINE_aarch64_LIBDIR)/wine/x86_64-windows
-LSTEAMCLIENT_arm64ec_LIBFLAGS = -L$(WINE_aarch64_LIBDIR)/wine/aarch64-windows
-endif
-
 $(eval $(call rules-source,lsteamclient,$(SRCDIR)/lsteamclient))
 $(eval $(call rules-makedep,lsteamclient,i386))
 $(eval $(call rules-makedep,lsteamclient,x86_64))
-$(eval $(call rules-makedep,lsteamclient,aarch64))
 
 
 ##
@@ -467,7 +416,6 @@ OPENXR_CMAKE_ARGS = -DHAVE_FILESYSTEM_WITHOUT_LIB=0
 $(eval $(call rules-source,openxr,$(SRCDIR)/OpenXR-SDK))
 $(eval $(call rules-cmake,openxr,i386,unix))
 $(eval $(call rules-cmake,openxr,x86_64,unix))
-$(eval $(call rules-cmake,openxr,aarch64,unix))
 
 
 ##
@@ -479,7 +427,6 @@ UMUEXE_DEPENDS = wine
 $(eval $(call rules-source,umuexe,$(SRCDIR)/umu_helper))
 $(eval $(call rules-makedep,umuexe,i386))
 $(eval $(call rules-makedep,umuexe,x86_64))
-$(eval $(call rules-makedep,umuexe,aarch64))
 
 default_pfx: umuexe
 
@@ -493,8 +440,9 @@ STEAMEXE_DEPENDS = wine
 $(eval $(call rules-source,steamexe,$(SRCDIR)/steam_helper))
 $(eval $(call rules-makedep,steamexe,i386))
 $(eval $(call rules-makedep,steamexe,x86_64))
-$(eval $(call rules-makedep,steamexe,aarch64))
 
+
+ifneq ($(WITHOUT_TTS),1)
 
 ##
 ## piper-phonemize
@@ -504,18 +452,12 @@ PIPER_PHONEMIZE_SOURCE_ARGS = \
   --exclude lib/**/*
 
 PIPER_PHONEMIZE_x86_64_CMAKE_ARGS = -DONNXRUNTIME_URL=https://proton-archive.steamos.cloud/download/onnx/onnxruntime-linux-x64-1.14.1.tgz
-PIPER_PHONEMIZE_aarch64_CMAKE_ARGS = -DONNXRUNTIME_URL=https://proton-archive.steamos.cloud/download/onnx/onnxruntime-linux-aarch64-1.14.1.tgz
 
 $(eval $(call rules-source,piper-phonemize,$(SRCDIR)/piper-phonemize))
 $(eval $(call rules-cmake,piper-phonemize,x86_64,unix))
-$(eval $(call rules-cmake,piper-phonemize,aarch64,unix))
 
 $(OBJ)/.piper-phonemize-x86_64-post-build:
 	mv $(PIPER_PHONEMIZE_x86_64_DST)/lib/*.so* $(PIPER_PHONEMIZE_x86_64_DST)/lib/$(x86_64-unix_TARGET)
-	touch $@
-
-$(OBJ)/.piper-phonemize-aarch64-post-build:
-	mv $(PIPER_PHONEMIZE_aarch64_DST)/lib/*.so* $(PIPER_PHONEMIZE_aarch64_DST)/lib/$(aarch64-unix_TARGET)
 	touch $@
 
 ##
@@ -525,11 +467,9 @@ $(OBJ)/.piper-phonemize-aarch64-post-build:
 PIPER_DEPENDS = piper-phonemize
 
 PIPER_x86_64_CMAKE_ARGS = -DPIPER_PHONEMIZE_DIR=$(PIPER_PHONEMIZE_x86_64_DST)
-PIPER_aarch64_CMAKE_ARGS = -DPIPER_PHONEMIZE_DIR=$(PIPER_PHONEMIZE_aarch64_DST)
 
 $(eval $(call rules-source,piper,$(SRCDIR)/piper))
 $(eval $(call rules-cmake,piper,x86_64,unix))
-$(eval $(call rules-cmake,piper,aarch64,unix))
 
 $(OBJ)/.piper-x86_64-post-build:
 	mkdir -p $(PIPER_x86_64_DST)/lib/$(x86_64-unix_TARGET)
@@ -538,17 +478,6 @@ $(OBJ)/.piper-x86_64-post-build:
 	rmdir $(PIPER_x86_64_DST)/$(x86_64-unix_TARGET)
 	mkdir -p $(DST_DIR)/share
 	cp -a $(PIPER_x86_64_DST)/{espeak-ng-data,libtashkeel_model.ort} $(DST_DIR)/share/
-	touch $@
-
-$(OBJ)/.piper-aarch64-post-build:
-	mkdir -p $(PIPER_aarch64_DST)/lib/$(aarch64-unix_TARGET)
-	mv $(PIPER_aarch64_DST)/$(aarch64-unix_TARGET)/* $(PIPER_aarch64_DST)/lib/$(aarch64-unix_TARGET)
-	mv $(PIPER_aarch64_DST)/*.so* $(PIPER_aarch64_DST)/lib/$(aarch64-unix_TARGET)
-	rmdir $(PIPER_aarch64_DST)/$(aarch64-unix_TARGET)
-ifeq ($(findstring x86_64,$(unix_ARCHS)),)
-	mkdir -p $(DST_DIR)/share
-	cp -a $(PIPER_aarch64_DST)/{espeak-ng-data,libtashkeel_model.ort} $(DST_DIR)/share/
-endif
 	touch $@
 
 
@@ -578,6 +507,11 @@ OPENFST_SOURCE_ARGS = \
   --exclude missing \
   --exclude test-driver \
 
+OPENFST_i386_CFLAGS := -mno-bmi2
+OPENFST_i386_CXXFLAGS := -mno-bmi2
+OPENFST_x86_64_CFLAGS := -mno-bmi2
+OPENFST_x86_64_CXXFLAGS := -mno-bmi2
+
 OPENFST_CONFIGURE_ARGS = \
   --enable-silent-rules \
   --enable-static \
@@ -591,7 +525,6 @@ OPENFST_CONFIGURE_ARGS = \
 $(eval $(call rules-source,openfst,$(SRCDIR)/openfst))
 $(eval $(call rules-configure,openfst,i386,unix))
 $(eval $(call rules-configure,openfst,x86_64,unix))
-$(eval $(call rules-configure,openfst,aarch64,unix))
 
 
 ##
@@ -615,7 +548,6 @@ KALDI_DEPENDS = openfst
 $(eval $(call rules-source,kaldi,$(SRCDIR)/kaldi))
 $(eval $(call rules-cmake,kaldi,i386,unix))
 $(eval $(call rules-cmake,kaldi,x86_64,unix))
-$(eval $(call rules-cmake,kaldi,aarch64,unix))
 
 # Kaldi calls cmake/gen_cmake_skeleton.py as a part of cmake invocation which
 # generates a bunch of cmake files in the source directory that are later
@@ -623,9 +555,11 @@ $(eval $(call rules-cmake,kaldi,aarch64,unix))
 # the same source directory.
 #
 # The below assures that only a single configure/build step can run at a time.
+ifneq ($(findstring i386,$(unix_ARCHS)),)
 $(OBJ)/.kaldi-x86_64-configure: $(OBJ)/.kaldi-i386-configure
 $(OBJ)/.kaldi-i386-build: $(OBJ)/.kaldi-x86_64-configure
 $(OBJ)/.kaldi-i386-build: $(OBJ)/.kaldi-x86_64-build
+endif
 
 ##
 ## vosk
@@ -639,7 +573,8 @@ VOSK_DEPENDS = openfst kaldi
 $(eval $(call rules-source,vosk,$(SRCDIR)/vosk-api))
 $(eval $(call rules-cmake,vosk,i386,unix))
 $(eval $(call rules-cmake,vosk,x86_64,unix))
-$(eval $(call rules-cmake,vosk,aarch64,unix))
+
+endif # WITHOUT_TTS
 
 
 ##
@@ -679,9 +614,6 @@ WINE_x86_64_AUTOCONF_ARGS = \
   --enable-archs=$(call list-join,$(comma),x86_64 $(filter-out x86_64 $(unix_ARCHS),$(windows_ARCHS))) \
   --enable-win64 \
 
-WINE_aarch64_AUTOCONF_ARGS = \
-  --enable-archs=$(call list-join,$(comma),arm64ec aarch64 $(filter-out arm64ec aarch64 $(unix_ARCHS),$(windows_ARCHS)))
-
 WINE_i386_AUTOCONF_ARGS += \
   VKD3D_PE_CFLAGS="-I$(VULKAN_HEADERS_i386_DST)/include -I$(VKD3D_i386_DST)/include/vkd3d" \
   VKD3D_PE_LIBS="-L$(VKD3D_i386_LIBDIR) -lvkd3d -lvkd3d-shader -lvkd3d-utils"
@@ -689,23 +621,23 @@ WINE_x86_64_AUTOCONF_ARGS += \
   VKD3D_PE_CFLAGS="-I$(VULKAN_HEADERS_x86_64_DST)/include -I$(VKD3D_x86_64_DST)/include/vkd3d" \
   VKD3D_PE_LIBS="-L$(VKD3D_x86_64_LIBDIR) -lvkd3d -lvkd3d-shader -lvkd3d-utils"
 
-WINE_DEPENDS = ffmpeg openfst kaldi vosk libxml2 libxkbcommon libpcap
+WINE_DEPENDS = ffmpeg libxml2 libxkbcommon libpcap
 WINE_i386_DEPENDS = vkd3d openxr
-WINE_x86_64_DEPENDS = piper-phonemize piper vkd3d openxr
-WINE_aarch64_DEPENDS = piper-phonemize piper openxr
+WINE_x86_64_DEPENDS = vkd3d openxr
+ifneq ($(WITHOUT_TTS),1)
+WINE_DEPENDS += openfst kaldi vosk
+WINE_x86_64_DEPENDS += piper-phonemize piper
+endif
 
 WINE_i386_LIBDIR = $(WINE_i386_DST)/lib
 WINE_x86_64_LIBDIR = $(WINE_x86_64_DST)/lib
-WINE_aarch64_LIBDIR = $(WINE_aarch64_DST)/lib
 
 $(eval $(call rules-source,wine,$(SRCDIR)/wine))
 $(eval $(call rules-wine-requests,wine))
 $(eval $(call rules-wine-tools,wine,i386,unix))
 $(eval $(call rules-wine-tools,wine,x86_64,unix))
-$(eval $(call rules-wine-tools,wine,aarch64,unix))
 $(eval $(call rules-autoconf,wine,i386,unix))
 $(eval $(call rules-autoconf,wine,x86_64,unix))
-$(eval $(call rules-autoconf,wine,aarch64,unix))
 
 $(WINE_SRC)/configure: $(WINE_ORIGIN)/aclocal.m4
 
@@ -739,27 +671,6 @@ $(OBJ)/.wine-x86_64-post-build:
 	fi
 	touch $@
 
-$(OBJ)/.wine-aarch64-post-build:
-	mkdir -p $(DST_DIR)/bin-arm64
-	$(call install-strip,$(WINE_aarch64_DST)/bin/wine,$(DST_DIR)/bin-arm64)
-	$(call install-strip,$(WINE_aarch64_DST)/bin/wineserver,$(DST_DIR)/bin-arm64)
-	ln -s bin-arm64 bin
-	cp -a bin $(DST_DIR)/
-	cp -a $(WINE_aarch64_DST)/bin/msidb $(DST_DIR)/bin-arm64/
-ifeq ($(findstring x86_64,$(unix_ARCHS)),)
-	mkdir -p $(DST_DIR)/share
-	cp -a $(WINE_aarch64_DST)/share/wine $(DST_DIR)/share
-endif
-	mkdir -p $(DST_DIR)/share/soundfonts
-	cp -a $(SRCDIR)/soundfonts/GeneralUser-GS.sf2 $(SRCDIR)/soundfonts/GeneralUser-GS-LICENSE.txt $(DST_DIR)/share/soundfonts/
-
-	# Install wineopenxr runtime json
-	mkdir -p $(DST_DIR)/share/openxr
-	if [ -f "$(WINEOPENXR64_JSON_SRC)" ]; then \
-		cp -a "$(WINEOPENXR64_JSON_SRC)" "$(WINEOPENXR64_JSON)"; \
-	fi
-	touch $@
-
 ##
 ## vrclient
 ##
@@ -769,16 +680,16 @@ VRCLIENT_DEPENDS = vulkan-headers wine
 $(eval $(call rules-source,vrclient,$(SRCDIR)/vrclient_x64))
 $(eval $(call rules-makedep,vrclient,i386))
 $(eval $(call rules-makedep,vrclient,x86_64))
-$(eval $(call rules-makedep,vrclient,aarch64))
 
 
 ##
 ## discord-rpc-bridge
 ##
 
+ifeq ($(filter 1 all discord-rpc-bridge,$(subst $(comma), ,$(WITHOUT_EXTRAS))),)
+
 $(eval $(call rules-source,discord-rpc-bridge,$(SRCDIR)/discord-rpc-bridge))
 $(eval $(call create-rules-common,discord-rpc-bridge,DISCORD_RPC_BRIDGE,x86_64,unix))
-$(eval $(call create-rules-common,discord-rpc-bridge,DISCORD_RPC_BRIDGE,aarch64,unix))
 
 $(OBJ)/.discord-rpc-bridge-post-source:
 	patch_dir="$$(realpath "$(SRCDIR)/patches/discordrpc")"; \
@@ -800,16 +711,9 @@ $(OBJ)/.discord-rpc-bridge-x86_64-post-build:
 	$(call install-strip,$(DISCORD_RPC_BRIDGE_x86_64_OBJ)/build/bridge.exe,$(DISCORD_RPC_BRIDGE_x86_64_DST)/lib/wine/discord-rpc-bridge)
 	touch $@
 
-$(OBJ)/.discord-rpc-bridge-aarch64-build:
-	touch $@
-
-$(OBJ)/.discord-rpc-bridge-aarch64-post-build:
-	touch $@
-
-$(OBJ)/.discord-rpc-bridge-aarch64-dist:
-	touch $@
-
 default_pfx: discord-rpc-bridge
+
+endif # WITHOUT_EXTRAS
 
 ##
 ## dxvk
@@ -818,29 +722,23 @@ default_pfx: discord-rpc-bridge
 # wine builds DLLs with the same names, we need to differentiate the timestamps
 DXVK_i386_SOURCE_DATE_EPOCH := $(shell expr $(i386_SOURCE_DATE_EPOCH) - 1)
 DXVK_x86_64_SOURCE_DATE_EPOCH := $(shell expr $(x86_64_SOURCE_DATE_EPOCH) - 1)
-DXVK_arm64ec_SOURCE_DATE_EPOCH := $(shell expr $(arm64ec_SOURCE_DATE_EPOCH) - 1)
 
 DXVK_SOURCE_ARGS = \
   --exclude version.h.in \
 
-DXVK_arm64ec_CFLAGS = -marm64x
-DXVK_arm64ec_LDFLAGS = -marm64x
-
 DXVK_i386_MESON_ARGS = --bindir=$(DXVK_i386_DST)/lib/wine/dxvk/i386-windows
 DXVK_x86_64_MESON_ARGS = --bindir=$(DXVK_x86_64_DST)/lib/wine/dxvk/x86_64-windows
-DXVK_arm64ec_MESON_ARGS = --bindir=$(DXVK_arm64ec_DST)/lib/wine/dxvk/aarch64-windows
 DXVK_HOST_DEPENDS = glslang
 
 # Tag the version string of a component built from a modified tree (GE
 # patches, or anything else uncommitted), so its developers can tell from a
 # bug report that the build is not their upstream code.
-GE_DIRTY_TAG := -GE-Proton(dirty)
+GE_DIRTY_TAG := -proton-mainstream(dirty)
 ge-dirty-tag = $(if $(shell git -C $(1) status --porcelain 2>/dev/null),$(GE_DIRTY_TAG))
 
 $(eval $(call rules-source,dxvk,$(SRCDIR)/dxvk))
 $(eval $(call rules-meson,dxvk,i386,windows))
 $(eval $(call rules-meson,dxvk,x86_64,windows))
-$(eval $(call rules-meson,dxvk,arm64ec,windows))
 
 $(OBJ)/.dxvk-post-source:
 	sed -re 's#@VCS_TAG@#$(shell git -C $(SRCDIR)/dxvk describe --always --abbrev=15 || echo deadbeef)$(call ge-dirty-tag,$(SRCDIR)/dxvk)#' \
@@ -854,6 +752,8 @@ $(OBJ)/.dxvk-post-source:
 ##
 ## d7vk
 ##
+
+ifeq ($(filter 1 all d7vk,$(subst $(comma), ,$(WITHOUT_EXTRAS))),)
 
 # D7VK provides a 32-bit ddraw.dll for D3D7/6/5/3. Keep it separate from
 # regular DXVK so d3d8/9/10/11 continue to use the primary DXVK package.
@@ -878,6 +778,10 @@ $(OBJ)/.d7vk-post-source:
 	echo "$(shell git -C $(SRCDIR)/d7vk rev-parse HEAD 2>/dev/null || echo no-git-repo-info)" > $(DST_LIBDIR)/wine/d7vk/version
 	touch $@
 
+default_pfx: d7vk
+
+endif # WITHOUT_EXTRAS
+
 
 ##
 ## dxvk-nvapi
@@ -885,12 +789,10 @@ $(OBJ)/.d7vk-post-source:
 
 DXVK_NVAPI_i386_MESON_ARGS = --bindir=$(DXVK_NVAPI_i386_DST)/lib/wine/nvapi/i386-windows
 DXVK_NVAPI_x86_64_MESON_ARGS = --bindir=$(DXVK_NVAPI_x86_64_DST)/lib/wine/nvapi/x86_64-windows
-DXVK_NVAPI_arm64ec_MESON_ARGS = --bindir=$(DXVK_NVAPI_arm64ec_DST)/lib/wine/nvapi/aarch64-windows
 
 $(eval $(call rules-source,dxvk-nvapi,$(SRCDIR)/dxvk-nvapi))
 $(eval $(call rules-meson,dxvk-nvapi,i386,windows))
 $(eval $(call rules-meson,dxvk-nvapi,x86_64,windows))
-$(eval $(call rules-meson,dxvk-nvapi,arm64ec,windows))
 
 $(OBJ)/.dxvk-nvapi-post-source:
 	mkdir -p $(DST_LIBDIR)/wine/nvapi
@@ -991,7 +893,6 @@ default_pfx: vkd3d
 # wine builds DLLs with the same names, we need to differentiate the timestamps
 VKD3D_PROTON_i386_SOURCE_DATE_EPOCH := $(shell expr $(i386_SOURCE_DATE_EPOCH) - 2)
 VKD3D_PROTON_x86_64_SOURCE_DATE_EPOCH := $(shell expr $(x86_64_SOURCE_DATE_EPOCH) - 2)
-VKD3D_PROTON_arm64ec_SOURCE_DATE_EPOCH := $(shell expr $(arm64ec_SOURCE_DATE_EPOCH) - 2)
 
 VKD3D_PROTON_SOURCE_ARGS = \
   --exclude vkd3d_build.h.in \
@@ -1000,11 +901,7 @@ VKD3D_PROTON_SOURCE_ARGS = \
 VKD3D_PROTON_MESON_ARGS = -Db_ndebug=true -Denable_extended_emulation=true
 VKD3D_PROTON_i386_MESON_ARGS = --bindir=$(VKD3D_PROTON_i386_DST)/lib/wine/vkd3d-proton/i386-windows
 VKD3D_PROTON_x86_64_MESON_ARGS = --bindir=$(VKD3D_PROTON_x86_64_DST)/lib/wine/vkd3d-proton/x86_64-windows
-VKD3D_PROTON_arm64ec_MESON_ARGS = --bindir=$(VKD3D_PROTON_arm64ec_DST)/lib/wine/vkd3d-proton/aarch64-windows
 VKD3D_PROTON_HOST_DEPENDS = glslang
-
-VKD3D_PROTON_arm64ec_CFLAGS = -marm64x
-VKD3D_PROTON_arm64ec_LDFLAGS = -marm64x
 
 ifneq ($(UNSTRIPPED_BUILD),)
 	VKD3D_PROTON_MESON_ARGS = -Denable_trace=true
@@ -1013,7 +910,6 @@ endif
 $(eval $(call rules-source,vkd3d-proton,$(SRCDIR)/vkd3d-proton))
 $(eval $(call rules-meson,vkd3d-proton,i386,windows))
 $(eval $(call rules-meson,vkd3d-proton,x86_64,windows))
-$(eval $(call rules-meson,vkd3d-proton,arm64ec,windows))
 
 $(OBJ)/.vkd3d-proton-post-source:
 	sed -re 's#@VCS_TAG@#$(shell git -C $(SRCDIR)/vkd3d-proton describe --always --exclude=* --abbrev=15 --dirty=0 || echo deadbeef)#' \
@@ -1027,9 +923,20 @@ $(OBJ)/.vkd3d-proton-post-source:
 
 
 ##
+## extras
+##
+
+ifeq ($(filter 1 all,$(WITHOUT_EXTRAS)),)
+include $(SRC)/extras/build-dxvk-sarek.mk
+include $(SRC)/extras/build-dxvk-low-latency.mk
+include $(SRC)/extras/build-vkd3d-low-latency.mk
+endif # WITHOUT_EXTRAS
+
+
+##
 ## nvidia-libs
 ##
-ifeq ($(TARGET_ARCH),x86_64)
+
 ifneq ($(WITHOUT_NVIDIA_LIBS),1)
 include $(SRC)/make/rules-nvidia-libs.mk
 include $(SRC)/nvidia-libs/build-nvcuda.mk
@@ -1037,14 +944,13 @@ include $(SRC)/nvidia-libs/build-nvenc.mk
 include $(SRC)/nvidia-libs/build-wine-nvml.mk
 include $(SRC)/nvidia-libs/build-wine-nvoptix.mk
 endif # WITHOUT_NVIDIA_LIBS
-endif # TARGET_ARCH=x86_64
 
 
 ##
 ## vklayers
 ##
 
-ifneq ($(WITHOUT_VKLAYERS),1)
+ifeq ($(filter 1 all,$(WITHOUT_VKLAYERS)),)
 include $(SRC)/vklayers/build-dxvk-nvapi-vkreflex-layer.mk
 include $(SRC)/vklayers/build-pyroveil.mk
 include $(SRC)/vklayers/build-low_latency_layer.mk
@@ -1052,60 +958,6 @@ include $(SRC)/vklayers/build-vkbasalt.mk
 include $(SRC)/vklayers/build-steam-overlay-wayland.mk
 include $(SRC)/vklayers/build-hdr-colorspace.mk
 endif # WITHOUT_VKLAYERS
-
-
-##
-## FEX
-##
-
-ifneq ($(findstring aarch64,$(unix_ARCHS)),)
-FEX_COMMON_CMAKE_ARGS = \
-  -DENABLE_FEXCORE_PROFILER=True -DENABLE_LTO=False \
-  -DBUILD_TESTING=False -DTUNE_CPU=none -DRANGES_NATIVE=OFF \
-  -DBUILD_STEAM_SUPPORT=True \
-  -DOVERRIDE_VERSION=$$(cat $(FEX_SRC)/.git_describe) \
-  -DOVERRIDE_HASH=$$(cat $(FEX_SRC)/.git_rev)
-
-ifneq ($(UNSTRIPPED_BUILD),)
-FEX_COMMON_CMAKE_ARGS += -DCMAKE_BUILD_TYPE=RelWithDebInfo
-else
-FEX_COMMON_CMAKE_ARGS += -DCMAKE_BUILD_TYPE=Release
-endif
-
-FEX_CMAKE_ARGS = $(FEX_COMMON_CMAKE_ARGS) \
-  -DCMAKE_TOOLCHAIN_FILE=$(FEX_SRC)/Data/CMake/toolchain_mingw.cmake \
-
-FEX_aarch64_CMAKE_ARGS = -DMINGW_TRIPLE=aarch64-w64-mingw32 -DCMAKE_INSTALL_LIBDIR=$(FEX_aarch64_DST)/lib/wine/aarch64-windows
-FEX_arm64ec_CMAKE_ARGS = -DMINGW_TRIPLE=arm64ec-w64-mingw32 -DCMAKE_INSTALL_LIBDIR=$(FEX_arm64ec_DST)/lib/wine/aarch64-windows
-
-$(eval $(call rules-source,fex,$(SRCDIR)/FEX))
-$(eval $(call rules-cmake,fex,aarch64,windows))
-$(eval $(call rules-cmake,fex,arm64ec,windows))
-
-$(OBJ)/.fex-post-source:
-	git -C $(SRCDIR)/FEX describe --abbrev=7 > $(FEX_SRC)/.git_describe
-	git -C $(SRCDIR)/FEX rev-parse --short=7 HEAD > $(FEX_SRC)/.git_rev
-	touch $@
-
-FEX_UNIXLIB_CMAKE_ARGS = $(FEX_COMMON_CMAKE_ARGS)
-
-FEX_UNIXLIB_aarch64_CMAKE_ARGS = -DCMAKE_INSTALL_LIBDIR=$(FEX_UNIXLIB_aarch64_DST)/lib/wine/aarch64-unix
-
-$(eval $(call rules-source,fex_unixlib,$(SRCDIR)/FEX/Source/Windows/UnixLib))
-$(eval $(call rules-cmake,fex_unixlib,aarch64,unix))
-
-$(OBJ)/.fex_unixlib-post-source:
-	git -C $(SRCDIR)/FEX describe --abbrev=7 > $(FEX_UNIXLIB_SRC)/.git_describe
-	git -C $(SRCDIR)/FEX rev-parse --short=7 HEAD > $(FEX_UNIXLIB_SRC)/.git_rev
-	touch $@
-
-FEX_CONFIG_JSON := $(DST_DIR)/share/fex-emu/Config.json
-$(FEX_CONFIG_JSON): $(SRCDIR)/FEX_Config.json
-	mkdir -p $(dir $@)
-	cp -a $< $@
-
-default_pfx: fex $(FEX_CONFIG_JSON)
-endif
 
 
 ##
@@ -1478,13 +1330,7 @@ distclean: gecko-distclean
 ##
 
 include $(SRC)/patches/wine-mono/source.conf
-WINEMONO_x86_64_TARBALL := wine-mono-$(WINEMONO_VER)-x86.tar.xz
-WINEMONO_aarch64_TARBALL := wine-mono-$(WINEMONO_VER)-arm64.tar.xz
-ifeq ($(TARGET_ARCH),arm64)
-WINEMONO_TARBALL := $(WINEMONO_aarch64_TARBALL)
-else
-WINEMONO_TARBALL := $(WINEMONO_x86_64_TARBALL)
-endif
+WINEMONO_TARBALL := wine-mono-$(WINEMONO_VER)-x86.tar.xz
 DIST_WINEMONO_DIR := $(DST_DIR)/share/wine/mono
 DIST_WINEMONO := $(OBJ)/.wine-mono-dist
 DIST_WINEMONO_TARGET := $(DIST_WINEMONO_DIR)/wine-mono-$(WINEMONO_VER)
@@ -1578,11 +1424,7 @@ distclean: mono-distclean
 ##
 
 XALIA_VER := 0.5.1
-ifeq ($(TARGET_ARCH),arm64)
-XALIA_ZIP := xalia-$(XALIA_VER)-net48-arm64-mono.zip
-else
 XALIA_ZIP := xalia-$(XALIA_VER)-net48-mono.zip
-endif
 DIST_XALIA_DIR := $(DST_DIR)/share/xalia
 DIST_XALIA := $(OBJ)/.xalia-dist
 DIST_XALIA_MAIN := $(DIST_XALIA_DIR)/main.gudl
@@ -1621,9 +1463,6 @@ ICU_x86_64_DIST := $(ICU_x86_64_DIST_DIR)/icudt68.dll
 ICU_i386_DIST_DIR := $(DST_LIBDIR)/wine/icu/i386-windows
 ICU_i386_TARBALL := icu-$(ICU_VER)-x86.tar.xz
 ICU_i386_DIST := $(ICU_i386_DIST_DIR)/icudt68.dll
-ICU_aarch64_DIST_DIR := $(DST_LIBDIR)/wine/icu/aarch64-windows
-ICU_aarch64_TARBALL := icu-$(ICU_VER)-x86_64.tar.xz # TODO: Build ICU for arm64(ec/x).
-ICU_aarch64_DIST := $(ICU_aarch64_DIST_DIR)/icudt68.dll
 
 $(ICU_x86_64_DIST): $(SRC)/icu/$(ICU_x86_64_TARBALL)
 	mkdir -p $(ICU_x86_64_DIST_DIR)
@@ -1635,25 +1474,13 @@ $(ICU_i386_DIST): $(SRC)/icu/$(ICU_i386_TARBALL)
 	rm -rf $(ICU_i386_DIST_DIR)/*.dll
 	tar --no-same-owner -xf $< -C $(ICU_i386_DIST_DIR)
 
-$(ICU_aarch64_DIST): $(SRC)/icu/$(ICU_aarch64_TARBALL)
-	mkdir -p $(ICU_aarch64_DIST_DIR)
-	rm -rf $(ICU_aarch64_DIST_DIR)/*.dll
-	tar --no-same-owner -xf $< -C $(ICU_aarch64_DIST_DIR)
-
 $(OBJ)/.icu-x86_64-dist: $(ICU_x86_64_DIST)
 	touch $@
 
 $(OBJ)/.icu-i386-dist: $(ICU_i386_DIST)
 	touch $@
 
-$(OBJ)/.icu-aarch64-dist: $(ICU_aarch64_DIST)
-	touch $@
-
 all-dist: $(OBJ)/.icu-x86_64-dist $(OBJ)/.icu-i386-dist
-
-ifneq ($(findstring aarch64,$(unix_ARCHS)),)
-all-dist: $(OBJ)/.icu-aarch64-dist
-endif
 
 icu-distclean::
 	rm -rf $(OBJ)/.icu-{x86_64,i386}-dist
@@ -1679,10 +1506,10 @@ XRANDR_VER := 1.5.4
 XRANDR_TARBALL := xrandr-$(XRANDR_VER).tar.xz
 XRANDR_TARBALL_URL := https://www.x.org/releases/individual/app/$(XRANDR_TARBALL)
 XRANDR_SRC := $(OBJ)/src-xrandr
-XRANDR_ARCH := $(if $(filter arm64,$(TARGET_ARCH)),aarch64,x86_64)
+XRANDR_ARCH := x86_64
 XRANDR_OBJ := $(OBJ)/obj-xrandr-$(XRANDR_ARCH)
 XRANDR_DST := $(OBJ)/dst-xrandr-$(XRANDR_ARCH)
-XRANDR_BINDIR := $(if $(filter arm64,$(TARGET_ARCH)),$(DST_DIR)/bin-arm64,$(DST_DIR)/bin)
+XRANDR_BINDIR := $(DST_DIR)/bin
 XRANDR_ENV = \
 	CC="$($(XRANDR_ARCH)-unix_TARGET)-gcc" \
 	PKG_CONFIG="$($(XRANDR_ARCH)-unix_TARGET)-pkg-config" \
@@ -1743,31 +1570,15 @@ $(OVR_x86_64_DIST): $(SRCDIR)/openvr/bin/win64/openvr_api.dll | $(DST_DIR)
 
 all-dist: $(OVR_i386_DIST) $(OVR_x86_64_DIST)
 
-ifneq ($(findstring aarch64,$(unix_ARCHS)),)
-OVR_aarch64_DIST := $(DST_LIBDIR)/wine/dxvk/aarch64-windows/openvr_api_dxvk.dll
-
-$(OVR_aarch64_DIST): $(SRCDIR)/openvr/bin/win64/openvr_api.dll | $(DST_DIR)
-	mkdir -p $(DST_LIBDIR)/wine/dxvk/aarch64-windows
-	cp -af $< $@
-
-all-dist: $(OVR_aarch64_DIST)
-endif
-
 
 ##
 ## default_pfx
 ##
 
-default_pfx: wine lsteamclient steamexe vrclient dxvk d7vk dxvk-nvapi dxvk-igdext vkd3d-proton
+default_pfx: wine lsteamclient steamexe vrclient dxvk dxvk-nvapi dxvk-igdext vkd3d-proton
 	find $(DST_LIBDIR)/wine -type f -execdir chmod a-w '{}' '+'
 	rm -rf $(abspath $(DIST_PREFIX))
-	rm -rf $(abspath $(DIST_PREFIX_ARM64))
-ifneq ($(findstring x86_64,$(unix_ARCHS)),)
-	python3 $(SRCDIR)/default_pfx.py $(abspath $(DIST_PREFIX)) $(abspath $(DST_DIR)) 0
-endif
-ifneq ($(findstring aarch64,$(unix_ARCHS)),)
-	python3 $(SRCDIR)/default_pfx.py $(abspath $(DIST_PREFIX_ARM64)) $(abspath $(DST_DIR)) 1
-endif
+	python3 $(SRCDIR)/default_pfx.py $(abspath $(DIST_PREFIX)) $(abspath $(DST_DIR))
 
 all-dist: default_pfx
 
@@ -1825,7 +1636,6 @@ all-dist: $(DIST_LICENSE) $(DIST_OFL_LICENSE) $(DIST_AV1_PATENTS)
 
 $(eval $(call rules-source,protonfixes,$(SRCDIR)/protonfixes))
 $(eval $(call rules-common,protonfixes,x86_64,unix))
-$(eval $(call rules-common,protonfixes,aarch64,unix))
 
 $(OBJ)/.protonfixes-x86_64-build:
 	cd $(PROTONFIXES_SRC) && \
@@ -1834,23 +1644,11 @@ $(OBJ)/.protonfixes-x86_64-build:
 	env $(PROTONFIXES_x86_64_ENV) BUILD=$(PROTONFIXES_x86_64_OBJ) DIST=$(PROTONFIXES_x86_64_DST) TARGET_ARCH=$(TARGET_ARCH) make install
 	touch $@
 
-$(OBJ)/.protonfixes-aarch64-build:
-	cd $(PROTONFIXES_SRC) && \
-	env $(PROTONFIXES_aarch64_ENV) BUILD=$(PROTONFIXES_aarch64_OBJ) TARGET_ARCH=$(TARGET_ARCH) make
-	cd $(PROTONFIXES_SRC) && \
-	env $(PROTONFIXES_aarch64_ENV) BUILD=$(PROTONFIXES_aarch64_OBJ) DIST=$(PROTONFIXES_aarch64_DST) TARGET_ARCH=$(TARGET_ARCH) make install
-	touch $@
-
 PROTONFIXES_TARGET := $(addprefix $(DST_BASE)/,protonfixes)
 
 $(OBJ)/.protonfixes-x86_64-dist:
 	mkdir -p $(PROTONFIXES_TARGET)
 	rsync --delete -arx $(PROTONFIXES_x86_64_DST)/ $(PROTONFIXES_TARGET)
-	touch $@
-
-$(OBJ)/.protonfixes-aarch64-dist:
-	mkdir -p $(PROTONFIXES_TARGET)
-	rsync --delete -arx $(PROTONFIXES_aarch64_DST)/ $(PROTONFIXES_TARGET)
 	touch $@
 
 all-dist: protonfixes

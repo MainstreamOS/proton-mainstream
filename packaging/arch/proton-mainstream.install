@@ -1,0 +1,20 @@
+post_install() {
+  echo ":: proton-mainstream (Steam Linux Runtime) has been installed to:"
+  echo "   /usr/share/steam/compatibilitytools.d/proton-mainstream"
+  echo ""
+  echo "   Restart Steam to pick up this compatibility tool."
+  echo "   This package is built against Steam Linux Runtime 4 (SteamRT4 SLR,"
+  echo "   require_tool_appid 4183110) for strict Easy Anti-Cheat (EAC) and"
+  echo "   BattlEye compatibility."
+  echo ""
+  echo "   An ntsync autoload rule was installed to /usr/lib/modules-load.d/."
+  echo "   Reboot or run 'sudo modprobe ntsync' on Linux >= 6.14 to enable NTSync."
+  echo ""
+  echo "   Note: Custom Proton builds are unsupported by Valve."
+}
+
+post_upgrade() {
+  echo ":: proton-mainstream (Steam Linux Runtime) has been upgraded."
+  echo "   Restart Steam if it is currently running to pick up the updated tool."
+  echo "   (SteamRT4 SLR is used for strict EAC and BattlEye anti-cheat compatibility.)"
+}

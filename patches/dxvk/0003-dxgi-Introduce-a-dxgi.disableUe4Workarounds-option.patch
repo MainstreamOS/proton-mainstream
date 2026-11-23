@@ -1,0 +1,26 @@
+From 7b91ce5e7375ab28dd921d473efc60319ed040a9 Mon Sep 17 00:00:00 2001
+From: Etaash Mathamsetty <45927311+Etaash-mathamsetty@users.noreply.github.com>
+Date: Wed, 22 Jul 2026 04:50:34 -0400
+Subject: [PATCH] [dxgi] Introduce a dxgi.disableUe4Workarounds option.
+
+Allow opting out of the UE4 DX11 HDR workaround via
+dxgi.disableUe4Workarounds or DXVK_NO_UE4_WORKAROUND=1.
+Refreshed for GE-Proton DXVK (on top of dxgi-auto-detect-hdr.patch).
+---
+ src/dxgi/dxgi_options.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/dxgi/dxgi_options.cpp b/src/dxgi/dxgi_options.cpp
+--- a/src/dxgi/dxgi_options.cpp
++++ b/src/dxgi/dxgi_options.cpp
+@@ -247,8 +247,9 @@ namespace dxvk {
+                   && env::getEnvVar("DXVK_NO_HDR") != "1";
+ 
+     bool enableUe4Workarounds = config.getOption<bool>("dxgi.enableUe4Workarounds", false);
++    bool disableUe4Workarounds = config.getOption<bool>("dxgi.disableUe4Workarounds", env::getEnvVar("DXVK_NO_UE4_WORKAROUND") == "1");
+ 
+-    if (this->enableHDR && isHDRDisallowed(enableUe4Workarounds)) {
++    if (this->enableHDR && isHDRDisallowed(enableUe4Workarounds) && !disableUe4Workarounds) {
+       Logger::info("HDR was configured to be enabled, but has been force disabled as a UE4 DX11 game was detected.");
+       this->enableHDR = false;
+     }

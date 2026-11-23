@@ -3,7 +3,7 @@
 set -eu
 
 SRCDIR="$(dirname "$0")"
-DEFAULT_BUILD_NAME="proton-localbuild" # If no --build-name specified
+DEFAULT_BUILD_NAME="proton-mainstream" # If no --build-name specified
 
 # Output helpers
 COLOR_ERR=""
@@ -122,21 +122,18 @@ function configure() {
   fi
 
   local target_arch=x86_64
-  if [[ -n $arg_target_arch ]]; then
-    target_arch="$arg_target_arch"
-  fi
-  info "Build targetting: $target_arch"
-
-  # nothing specified, getting the default value from the Makefile to test the
-  # container engine
-  if [[ -z $steamrt_image ]]; then
-    steamrt_image="$(make --silent "SRCDIR=$srcdir" --file "$srcdir/Makefile.in" "TARGET_ARCH=$target_arch" get-steamrt-image)"
-  fi
+  info "Build targeting: $target_arch"
 
   dependency_command make "GNU Make"
 
   if [ "$MISSING_DEPENDENCIES" -ne 0 ]; then
       die "Missing dependencies, cannot continue."
+  fi
+
+  # nothing specified, getting the default value from the Makefile to test the
+  # container engine
+  if [[ -z $steamrt_image ]]; then
+    steamrt_image="$(make --silent "SRCDIR=$srcdir" --file "$srcdir/Makefile.in" get-steamrt-image)"
   fi
 
   if [[ -n "$arg_relabel_volumes" ]]; then
@@ -184,7 +181,27 @@ function configure() {
     if [[ -n "$CONTAINER_MOUNT_OPTS" ]]; then
       echo "CONTAINER_MOUNT_OPTS := $CONTAINER_MOUNT_OPTS"
     fi
-    echo "ENABLE_CCACHE := 1"
+    if [[ -n "$arg_enable_ccache" ]]; then
+      echo "ENABLE_CCACHE := 1"
+    fi
+    if [[ -n "$arg_enable_wow64" ]]; then
+      echo "ENABLE_WOW64 := 1"
+    fi
+    if [[ -n "$arg_without_tts" ]]; then
+      echo "WITHOUT_TTS := 1"
+    fi
+    if [[ -n "$arg_without_nvidia_libs" ]]; then
+      echo "WITHOUT_NVIDIA_LIBS := 1"
+    fi
+    if [[ -n "$arg_without_extras" ]]; then
+      echo "WITHOUT_EXTRAS := $arg_without_extras"
+    fi
+    if [[ -n "$arg_without_vklayers" ]]; then
+      echo "WITHOUT_VKLAYERS := $arg_without_vklayers"
+    fi
+
+    echo "HOST_CFLAGS := ${HOST_CFLAGS:-${CFLAGS:--O2 -march=nocona -mtune=core-avx2}}"
+    echo "HOST_RUSTFLAGS := ${HOST_RUSTFLAGS:-${RUSTFLAGS:--Copt-level=3 -Ctarget-cpu=nocona}}"
 
     # Include base
     echo ""
@@ -201,10 +218,15 @@ function configure() {
 
 arg_protonsdk_image=""
 arg_build_name=""
-arg_target_arch=""
 arg_container_engine=""
 arg_docker_opts=""
 arg_relabel_volumes=""
+arg_enable_ccache=""
+arg_enable_wow64=""
+arg_without_tts=""
+arg_without_nvidia_libs=""
+arg_without_extras=""
+arg_without_vklayers=""
 arg_help=""
 invalid_args=""
 function parse_args() {
@@ -241,9 +263,6 @@ function parse_args() {
     elif [[ $arg = --build-name ]]; then
       arg_build_name="$val"
       val_used=1
-    elif [[ $arg = --target-arch ]]; then
-      arg_target_arch="$val"
-      val_used=1
     elif [[ $arg = --container-engine ]]; then
       arg_container_engine="$val"
       val_used=1
@@ -252,6 +271,22 @@ function parse_args() {
       val_used=1
     elif [[ $arg = --relabel-volumes ]]; then
       arg_relabel_volumes="1"
+    elif [[ $arg = --enable-ccache ]]; then
+      arg_enable_ccache="1"
+    elif [[ $arg = --enable-wow64 ]]; then
+      arg_enable_wow64="1"
+    elif [[ $arg = --without-tts ]]; then
+      arg_without_tts="1"
+    elif [[ $arg = --without-nvidia-libs ]]; then
+      arg_without_nvidia_libs="1"
+    elif [[ $arg = --without-extras ]]; then
+      if [[ $val = all ]]; then val=1; fi
+      arg_without_extras="$val"
+      val_used=1
+    elif [[ $arg = --without-vklayers ]]; then
+      if [[ $val = all ]]; then val=1; fi
+      arg_without_vklayers="$val"
+      val_used=1
     elif [[ $arg = --proton-sdk-image ]]; then
       val_used=1
       arg_protonsdk_image="$val"
@@ -298,8 +333,6 @@ usage() {
   "$1" ""
   "$1" "    --build-name=<name>  Set the name of the build that displays when used in Steam"
   "$1" ""
-  "$1" "    --target-arch=<name> Builds for given architecture. x86_64 (default) and arm64 are supported."
-  "$1" ""
   "$1" "    --container-engine=<engine> Which Docker-compatible container engine to use,"
   "$1" "                                e.g. podman. Tries to do autodiscovery when not specified."
   "$1" ""
@@ -307,16 +340,32 @@ usage() {
   "$1" ""
   "$1" "    --relabel-volumes Bind-mounted volumes will be relabeled. Use with caution."
   "$1" ""
+  "$1" "    --enable-ccache Mount \$CCACHE_DIR or \$HOME/.ccache inside of the container and use ccache for the build."
+  "$1" ""
+  "$1" "    --enable-wow64 Build wine as wow64 only (excludes i386 unix libs from the build)"
+  "$1" ""
+  "$1" "    --without-tts Disables text-to-speech libraries (OpenFST, VOSK, Kaldi and Piper)"
+  "$1" ""
+  "$1" "    --without-nvidia-libs Disables alternative NVIDIA libraries (nvcuda, nvenc, nvml, nvoptix)"
+  "$1" ""
+  "$1" "    --without-extras=<list> Comma-separated list of extras to disable, or 'all' to disable everything."
+  "$1" "                            Values: all | dxvk-sarek | d7vk | dxvk-low-latency | vkd3d-low-latency | discord-rpc-bridge"
+  "$1" ""
+  "$1" "    --without-vklayers=<list> Comma-separated list of Vulkan layers to disable, or 'all' to disable everything."
+  "$1" "                              Values: all | dxvk-nvapi-vkreflex-layer | pyroveil | low_latency_layer | vkbasalt | steam-overlay-wayland | hdr-colorspace"
   "$1" ""
   "$1" "  Steam Runtime"
-  "$1" "    Proton builds that are to be installed & run under the steam client must be built with"
+  "$1" "    Proton builds that are to be installed & run under the Steam client must be built with"
   "$1" "    the Steam Runtime SDK to ensure compatibility.  See README.md for more information."
   "$1" ""
   "$1" "    --proton-sdk-image=<image>  Automatically invoke the Steam Runtime SDK in <image>"
   "$1" "                                for build steps that must be run in an SDK"
   "$1" "                                environment.  See README.md for instructions to"
   "$1" "                                create this image."
-  exit 1;
+  if [[ "$1" = "info" ]]; then
+    exit 0
+  fi
+  exit 1
 }
 
 parse_args "$@" || usage err

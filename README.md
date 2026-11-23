@@ -31,15 +31,20 @@
 ## Table of contents
 
 - [Overview](#overview)
+	- [Strict Anti-Cheat Compatibility (EAC / BattlEye)](#strict-anti-cheat-compatibility-eac--battleye)
 	- [Notes](#notes)
 - [Installation](#installation)
+	- [Arch Linux (PKGBUILD)](#arch-linux-pkgbuild)
 	- [Native](#native)
 	- [Flatpak](#flatpak)
 		- [Flathub](#flathub)
 		- [Manual](#manual)
 - [Building](#building)
+	- [Arch Linux SLR Package (`packaging/arch/PKGBUILD`)](#arch-linux-slr-package-packagingarchpkgbuild)
+	- [Manual Out-of-Tree SteamRT4 SLR Build](#manual-out-of-tree-steamrt4-slr-build)
 - [Enabling](#enabling)
 - [Options](#options)
+	- [Per-Prefix and Global `user_settings.py`](#per-prefix-and-global-user_settingspy)
 - [Credits](#credits)
 	- [TKG (Etienne Juvigny)](#tkg-etienne-juvigny)
 	- [Guy1524 (Derek Lesho)](#guy1524-derek-lesho)
@@ -68,7 +73,18 @@ Things it contains that Valve's Proton currently does not:
 - 'protonfixes' system -- this is an automated system that applies per-game fixes (such as winetricks changes, environment variables, Easy Anti-Cheat workarounds, overrides, etc)
 - Various upstream Wine patches backported
 - Various wine-staging patches applied as they become needed
-- NTSync enablement if the kernel supports it.
+- NTSync enablement if the kernel supports it
+- Opt-in `proton-cachyos-slr` extras and runtime options: `dxvk-low-latency`, `vkd3d-low-latency`, `dxvk-sarek`, `PROTON_D7VK_DDRAW` (alongside `PROTON_USE_D7VK`), `PROTON_FFX3_UPGRADE` / `PROTON_FFX4_UPGRADE`, `PROTON_NATIVE_STEAM`, and per-prefix `$STEAM_COMPAT_DATA_PATH/user_settings.py`
+- Native Arch Linux `x86_64` Steam Linux Runtime (SLR) packaging under [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD)
+
+### Strict Anti-Cheat Compatibility (EAC / BattlEye)
+
+> [!Important]
+> This build targets **Steam Linux Runtime 4 (`SteamRT4` SLR)** on `x86_64` to preserve strict Easy Anti-Cheat (EAC) and BattlEye compatibility:
+> - **SteamRT4 SLR runtime**: Built inside the official SteamRT4 SDK container with `toolmanifest_x86_64.vdf` pinned to `require_tool_appid "4183110"` so all bundled runtime libraries match Steam's expected container ABI.
+> - **`lsteamclient` enabled by default**: Proton's Steam client bridge remains active by default; disabling it with `PROTON_NATIVE_STEAM=1` is strictly opt-in.
+> - **All optional layers and DLL replacers are opt-in**: Optional Vulkan layers (`low_latency_layer`, `dxvk-nvapi-vkreflex-layer`, `vkbasalt`, `pyroveil`), alternative DXVK/VKD3D forks (`PROTON_DXVK_LOWLATENCY`, `PROTON_VKD3D_LOWLATENCY`, `PROTON_DXVK_SAREK`, `PROTON_D7VK_DDRAW`), and DLL upscaler/injection options (`PROTON_USE_OPTISCALER`, `PROTON_FSR4_UPGRADE`, `PROTON_FFX3_UPGRADE`, `PROTON_FFX4_UPGRADE`, `PROTON_DLSS_UPGRADE`, `PROTON_XESS_UPGRADE`, `PROTON_STREAMLINE_UPGRADE`) are never enabled by default.
+> - **Do not use `PROTON_DXVK_SAREK=1` with anti-cheat or multiplayer games**: `dxvk-sarek` uses async shader compilation and is intended only for single-player games on older Vulkan 1.1–1.2 GPUs.
 
 ## Notes
 
@@ -81,6 +97,18 @@ Full patches can be viewed in [protonprep-valve-staging.sh](patches/protonprep-v
 ## Installation
 
 You must have the proper Vulkan drivers and packages installed on your system. VKD3D on AMD requires Mesa 22.0.0 or higher for the VK_KHR_dynamic_rendering extension. Check [here](https://github.com/lutris/docs/blob/master/InstallingDrivers.md) for general driver installation guidance.
+
+### Arch Linux (PKGBUILD)
+
+An Arch Linux `x86_64` Steam Linux Runtime (`SteamRT4` SLR) package definition is included in [`packaging/arch/`](packaging/arch/):
+
+```bash
+git clone --recurse-submodules https://github.com/GloriousEggroll/proton-ge-custom
+cd proton-ge-custom/packaging/arch
+makepkg -si
+```
+
+The package installs to `/usr/share/steam/compatibilitytools.d/proton-mainstream/` (with `compatibilitytool.vdf`, SteamRT4 `toolmanifest.vdf`, and `/usr/lib/modules-load.d/10-proton-mainstream.conf` for NTSync). Restart Steam after installation and select `proton-mainstream` under Steam Play compatibility tools. See [Arch Linux SLR Package (`packaging/arch/PKGBUILD`)](#arch-linux-slr-package-packagingarchpkgbuild) for optional `_march=v3` and modular build flags.
 
 ### Manual
 
@@ -155,11 +183,10 @@ fi
 echo "Fetching release for your arch..."
 
 case "$(uname -m)" in
-    aarch64|arm64) tarball_pattern='\-aarch64\.tar\.gz$' ;;
-    x86_64)        tarball_pattern='\-x86_64\.tar\.gz$' ;;
+    x86_64) tarball_pattern='\-x86_64\.tar\.gz$' ;;
     *)
         echo "Error: Unsupported architecture: $(uname -m)." >&2
-        echo "GE-Proton is only available for x86_64 and aarch64." >&2
+        echo "GE-Proton is only available for x86_64." >&2
         exit 1
         ;;
 esac
@@ -313,11 +340,10 @@ fi
 echo "Fetching release for your arch..."
 
 case "$(uname -m)" in
-    aarch64|arm64) tarball_pattern='-aarch64\.tar\.gz$' ;;
-    x86_64)        tarball_pattern='\-x86_64\.tar\.gz$' ;;
+    x86_64) tarball_pattern='\-x86_64\.tar\.gz$' ;;
     *)
         echo "Error: Unsupported architecture: $(uname -m)." >&2
-        echo "GE-Proton is only available for x86_64 and aarch64." >&2
+        echo "GE-Proton is only available for x86_64." >&2
         exit 1
         ;;
 esac
@@ -431,38 +457,120 @@ This unofficial build isn't supported by GloriousEggroll nor Valve and wasn't te
 
 ## Building
 
-1. Clone this repository by executing:
+This repository targets **Arch Linux `x86_64`** and compiles all Proton binaries inside the official **SteamRT4 Steam Linux Runtime (SLR) SDK container** so the resulting tool remains 100% ABI-compatible with SteamRT4 (`toolmanifest_x86_64.vdf` -> `require_tool_appid "4183110"`) and strict Easy Anti-Cheat (EAC) / BattlEye anti-cheat.
 
-```sh
-git clone --recurse-submodules https://github.com/gloriouseggroll/proton-ge-custom
+### Prerequisites (Arch Linux)
+
+Install the host packaging and container dependencies:
+
+```bash
+sudo pacman -S --needed base-devel git rsync podman
 ```
 
-2. Drop any custom patches into patches/, then open patches/protonprep-valve-staging.sh and add a patch line for them under `#WINE CUSTOM PATCHES` in the same way the others are done.
+Rootless [Podman](https://wiki.archlinux.org/title/Podman) is recommended; [Docker](https://wiki.archlinux.org/title/Docker) is also supported and auto-detected by `configure.sh`.
 
-3. Apply all of the patches in patches/ by running:
+### Arch Linux SLR Package (`packaging/arch/PKGBUILD`)
 
-```sh
+1. Clone this repository with submodules:
+
+```bash
+git clone --recurse-submodules https://github.com/GloriousEggroll/proton-ge-custom
+cd proton-ge-custom
+```
+
+2. (Optional) Apply any custom Wine patches via `patches/protonprep-valve-staging.sh` before packaging (see [Manual Out-of-Tree SteamRT4 SLR Build](#manual-out-of-tree-steamrt4-slr-build)).
+
+3. Build and install the Arch SLR package:
+
+```bash
+cd packaging/arch
+makepkg -si
+```
+
+By default this builds generic `x86-64` binaries (`-O2 -march=nocona -mtune=core-avx2`, Rust `-Copt-level=3 -Ctarget-cpu=nocona`). To build an **`x86-64-v3`** optimized package (`-O3 -march=x86-64-v3 -mtune=core-avx2`, Rust `-Copt-level=3 -Ctarget-cpu=x86-64-v3`):
+
+```bash
+cd packaging/arch
+_march=v3 makepkg -si
+```
+
+You can also pass custom container compiler flags via `HOST_CFLAGS` / `HOST_RUSTFLAGS` (or `_host_cflags` / `_host_rustflags`) and toggle modular `configure.sh` build options via environment variables:
+
+| Environment Variable | Default | Description |
+| :------------------- | :------ | :---------- |
+| `_srcroot` | `../..` | Path to the local `proton-ge-custom` checkout (resolved relative to `packaging/arch/` if not absolute). |
+| `_march` | `nocona` | CPU architecture preset: `nocona` (generic `x86-64`) or `v3` (`x86-64-v3`). |
+| `_host_cflags` / `HOST_CFLAGS` | from `_march` | Explicit container `HOST_CFLAGS` override (kept isolated from host `/etc/makepkg.conf` flags). |
+| `_host_rustflags` / `HOST_RUSTFLAGS` | from `_march` | Explicit container `HOST_RUSTFLAGS` override. |
+| `_container_engine` | *(auto)* | Force `podman` or `docker` (`--container-engine=<engine>`). |
+| `_proton_sdk_image` | *(SteamRT4 default)* | Override the SteamRT4 SDK container image (`--proton-sdk-image=<image>`). |
+| `_enable_ccache` | `1` | Mount ccache inside the SteamRT4 SDK container (`--enable-ccache`). |
+| `_enable_wow64` | `0` | Set to `1` to build WoW64-only Wine (`--enable-wow64`, excludes 32-bit Unix libraries). |
+| `_without_tts` | `0` | Set to `1` to disable text-to-speech libraries (`--without-tts`: OpenFST, VOSK, Kaldi, Piper). |
+| `_without_nvidia_libs` | `0` | Set to `1` to disable alternative NVIDIA libraries (`--without-nvidia-libs`). |
+| `_without_extras` | *(empty)* | Disable extras (`--without-extras=<list\|all>`): `all` (or `1`), or comma-separated `dxvk-sarek`, `d7vk`, `dxvk-low-latency`, `vkd3d-low-latency`, `discord-rpc-bridge`. |
+| `_without_vklayers` | *(empty)* | Disable Vulkan layers (`--without-vklayers=<list\|all>`): `all` (or `1`), or comma-separated `dxvk-nvapi-vkreflex-layer`, `pyroveil`, `low_latency_layer`, `vkbasalt`. |
+| `_relabel_volumes` | `0` | Set to `1` to pass `--relabel-volumes` for SELinux hosts. |
+| `_unstripped` | `0` | Set to `1` to build with `UNSTRIPPED_BUILD=1`. |
+
+Example customized build (rootless Podman, `x86-64-v3`, skipping TTS and `dxvk-sarek`):
+
+```bash
+_march=v3 _container_engine=podman _without_tts=1 _without_extras=dxvk-sarek makepkg -si
+```
+
+The package installs:
+- `/usr/share/steam/compatibilitytools.d/proton-mainstream/` (with generated `compatibilitytool.vdf`, SteamRT4 `toolmanifest.vdf`, and pacman `backup` tracking for `user_settings.py`)
+- `/usr/lib/modules-load.d/10-proton-mainstream.conf` (autoloads the `ntsync` kernel module)
+- `/usr/share/licenses/proton-mainstream/` (`LICENSE`, `LICENSE.OFL`, `PATENTS.AV1`, `LICENSE.proton`)
+
+### Manual Out-of-Tree SteamRT4 SLR Build
+
+1. Clone this repository by executing:
+
+```bash
+git clone --recurse-submodules https://github.com/GloriousEggroll/proton-ge-custom
+```
+
+2. Drop any custom patches into `patches/`, then open `patches/protonprep-valve-staging.sh` and add a patch line for them under `#WINE CUSTOM PATCHES` in the same way the others are done.
+
+3. Apply all of the patches in `patches/` by running:
+
+```bash
 ./patches/protonprep-valve-staging.sh &> patchlog.txt
 ```
 
-in the main proton-ge-custom directory. Open `patchlog.txt` and search for "fail" to make sure no patch failures occured. An easy way to do this is like so:
+in the main `proton-ge-custom` directory. Open `patchlog.txt` and search for "fail" to make sure no patch failures occurred:
 
-```sh
+```bash
 grep -i fail patchlog.txt
-grep -i error patchlog.txt 
+grep -i error patchlog.txt
 ```
 
-4. Navigate to the parent directory containing the proton-ge-custom folder.
+4. Create an out-of-tree build directory outside `proton-ge-custom` and configure using `configure.sh`:
 
-5. Type the following:
-
-```sh
-mkdir build && cd build
-../configure.sh --build-name=SOME-BUILD-NAME-HERE
-make redist &> log
+```bash
+mkdir ../build && cd ../build
+../proton-ge-custom/configure.sh --build-name=proton-mainstream --enable-ccache
+make redist 2>&1 | tee build.log
 ```
 
-The build will be placed within the build directory as SOME-BUILD-NAME-HERE.tar.gz.
+To build with `x86-64-v3` flags (`HOST_CFLAGS` / `HOST_RUSTFLAGS`) or modular `--without-*` / `--enable-wow64` flags:
+
+```bash
+CFLAGS="-O3 -march=x86-64-v3 -mtune=core-avx2" \
+RUSTFLAGS="-Copt-level=3 -Ctarget-cpu=x86-64-v3" \
+../proton-ge-custom/configure.sh \
+  --build-name=SOME-BUILD-NAME-HERE \
+  --enable-ccache \
+  --without-tts \
+  --without-extras=dxvk-sarek
+make redist 2>&1 | tee build.log
+```
+
+Available modular `configure.sh` flags include `--enable-ccache`, `--enable-wow64`, `--without-tts`, `--without-nvidia-libs`, `--without-extras=<list|all>`, `--without-vklayers=<list|all>`, and `--container-engine=<podman|docker>` (run `./configure.sh --help` for the full list).
+
+The redistributable build will be placed within the build directory as `SOME-BUILD-NAME-HERE.tar.gz` (and unpacked under `SOME-BUILD-NAME-HERE/`).
 
 ## Enabling
 
@@ -583,7 +691,8 @@ PROTON_ENABLE_WAYLAND=1 PROTON_FORCE_HDR=1 %command%
 
 ##### Enabling NTSync
 For NTSync to work, your kernel must be version 6.14 or newer and built with `CONFIG_NTSYNC=y` or `CONFIG_NTSYNC=m`. On non-systemd systems, you must also have a `ulimit -Hn` of 524288 or higher.
-If using `CONFIG_NTSYNC=m`, a module loading configuration is required followed by a reboot:
+
+If you install via the Arch Linux package (`packaging/arch/PKGBUILD`), `/usr/lib/modules-load.d/10-proton-mainstream.conf` is installed automatically. Otherwise, if using `CONFIG_NTSYNC=m`, a module loading configuration is required followed by a reboot:
 
 /etc/modules-load.d/ntsync.conf
 ```
@@ -598,6 +707,23 @@ If on a non-systemd system with an inadequate `ulimit -Hn`, adjusting limits is 
 /etc/security/limits.d/26-steam-nofile.conf
 ```
 *               hard    nofile             524288
+```
+
+##### Per-Prefix and Global `user_settings.py`
+
+In addition to per-game Steam Launch Options (e.g., `PROTON_DXVK_LOWLATENCY=1 %command%`), Proton loads Python dictionary overrides from `user_settings.py` in the following precedence order (highest to lowest):
+
+1. **Launch options / process environment variables** (highest priority)
+2. **Per-prefix configuration**: `$STEAM_COMPAT_DATA_PATH/user_settings.py` (for example, `~/.steam/steam/steamapps/compatdata/<APPID>/user_settings.py`)
+3. **Global Proton configuration**: `<proton-install-dir>/user_settings.py` (for example, `/usr/share/steam/compatibilitytools.d/proton-mainstream/user_settings.py`, copied from `user_settings.sample.py`)
+
+Example `$STEAM_COMPAT_DATA_PATH/user_settings.py`:
+
+```python
+user_settings = {
+    "PROTON_DXVK_LOWLATENCY": "1",
+    "PROTON_LOCAL_SHADER_CACHE": "1",
+}
 ```
 
 ##### Enabling FSR 4
@@ -658,13 +784,22 @@ Without HIDRAW access, Wine retains its normal SDL fallback, which does not prov
 |                       | <tt>WINE_FULLSCREEN_FSR_CUSTOM_MODE</tt> | Set fake resolution of the screen. This can be useful in games that render in native resolution regardless of the selected resolution. Parameter `WIDTHxHEIGHT` |
 |                       | <tt>WINE_DO_NOT_CREATE_DXGI_DEVICE_MANAGER</tt> | Set to 1 to enable. Required for video playback in some games to not be miscolored (usually tinted pink) |
 |                       | <tt>COPYPREFIX</tt> | Set to 1 to enable. If -steamdeck is used on steam (or SteamDeck=1 is set), copies the game's prefix and shader cache from the game partition to the local steam steamapps folder. Logic is reversed if -steamdeck not enabled (or SteamDeck=0) |
+| `dxvklowlatency` (or `dxvkllasync`) | `PROTON_DXVK_LOWLATENCY` | Use the opt-in [dxvk-low-latency](https://github.com/netborg-afps/dxvk-low-latency) fork for improved D3D9/D3D10/D3D11 low-latency frame pacing and input lag stability. Ignored when `PROTON_DXVK_SAREK=1` is set. See [dxvk-low-latency options](https://github.com/netborg-afps/dxvk-low-latency#options). |
+| `vkd3dlowlatency`    | `PROTON_VKD3D_LOWLATENCY`      | Use the opt-in [vkd3d-low-latency](https://github.com/netborg-afps/vkd3d-low-latency) fork of VKD3D-Proton for low-latency D3D12 frame pacing, native Reflex, and waitable DXGI swapchains. See [vkd3d-low-latency documentation](https://github.com/netborg-afps/vkd3d-low-latency#status--limitations). |
+| `dxvksarek`          | `PROTON_DXVK_SAREK`            | Use the opt-in [DXVK-Sarek](https://github.com/pythonlover02/DXVK-Sarek) fork for older GPUs limited to Vulkan 1.1–1.2 (disables NVAPI and supplies `ddraw.dll` when D7VK is enabled). **Warning:** uses the `async` shader branch — **do not use with EAC/BattlEye or anti-cheat multiplayer games.** |
+| `d7vkddraw`          | `PROTON_D7VK_DDRAW` or `PROTON_USE_D7VK` | Use `ddraw.dll` from [D7VK](https://github.com/WinterSnowfall/d7vk) (or from `dxvk-sarek` when `PROTON_DXVK_SAREK=1` is also enabled) for DirectX 7 and earlier games. Strictly opt-in. |
+| `nativesteam`        | `PROTON_NATIVE_STEAM`          | Opt-in flag to disable `lsteamclient` (`PROTON_DISABLE_LSTEAMCLIENT=1`) so a native Windows Steam client can run inside the prefix. **Keep disabled (default) for strict EAC/BattlEye anti-cheat compatibility.** |
+| `localshadercache`   | `PROTON_LOCAL_SHADER_CACHE`    | Enable a per-game shader cache under `<steamlibrary>/shadercache/<appid>` even when Steam's Shader Pre-Caching is disabled. Any explicitly set driver cache variables take precedence. |
 | `fsr4`               | `PROTON_FSR4_UPGRADE`          | Download `amdxcffx64.dll` for FSR 4 upgrades in compatible FSR 3.1 games, including on RDNA3. Set to `1` for the manifest-selected default, or specify an available version such as `4.1.1`. See [Enabling FSR 4](#enabling-fsr-4) for version selection and compatibility notes. |
 | `fsr4hud`            | `PROTON_FSR4_INDICATOR`        | Enable the FSR upscaling and frame-generation watermarks (`FSR_WATERMARK=1` and `FSR_FG_WATERMARK=1`). |
-| `fsr3`               | `PROTON_FSR3_UPGRADE`          |                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `dlss`               | `PROTON_DLSS_UPGRADE`          | Automatically download and use newer versions of `nvngx_dlss(d\|g).dll` DLLs. Version to download can be specified by supplying it as a value, like so `PROTON_DLSS_UPGRADE="310.2"`, instead of `1`, to download version `310.2.1.0`. This option also sets `DXVK_NVAPI_DRS_SETTINGS` to use the latest preset. If you provide your own config for it through this environment variable, your configuration is going to be applied.. |
+| `mlfg`               | `PROTON_MLFG_UPGRADE`          | Enable AMD MLFG frame generation alongside FSR 4 (`>= 4.0.3`). Opt-in. |
+| `ffx3`               | `PROTON_FFX3_UPGRADE` (alias: `PROTON_FSR3_UPGRADE`) | Automatically download and upgrade AMD FidelityFX SDK 1.x / FSR 3.1 DLLs (defaults to `1.0.1.41314`, or specify a version from the upscaler manifest). Strictly opt-in. |
+| `ffx4`               | `PROTON_FFX4_UPGRADE`          | Automatically download and upgrade AMD FidelityFX SDK 2.x / FSR 4 DLLs (set to `1` for the manifest default, or specify a version). Strictly opt-in. |
+| `dlss`               | `PROTON_DLSS_UPGRADE`          | Automatically download and use newer versions of `nvngx_dlss(d\|g).dll` DLLs. Version to download can be specified by supplying it as a value, like so `PROTON_DLSS_UPGRADE="310.2"`, instead of `1`, to download version `310.2.1.0`. This option also sets `DXVK_NVAPI_DRS_SETTINGS` to use the latest preset. If you provide your own config for it through this environment variable, your configuration is going to be applied. |
 | `dlsshud`            | `PROTON_DLSS_INDICATOR`        | Enable the DLSS indicator through DXVK-NVAPI. This is separate from `PROTON_FSR4_INDICATOR`. |
-| `xess`               | `PROTON_XESS_UPGRADE`          |                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `xess`               | `PROTON_XESS_UPGRADE`          | Automatically download and use newer Intel XeSS DLLs. Set to `1` for the manifest default or specify a version. Strictly opt-in. |
 | `streamline`         | `PROTON_STREAMLINE_UPGRADE`    | Download a newer NVIDIA Streamline (`sl.*.dll`) and load it instead of the game's copy, for games whose Streamline is too old for driver DLSS overrides (e.g. DLSS Multi Frame Generation). A specific version can be given instead of `1`. Not combined with OptiScaler. |
+| `optiscaler`         | `PROTON_USE_OPTISCALER`        | Enable automatic [OptiScaler](https://github.com/optiscaler/OptiScaler) injection (supports `PROTON_OPTISCALER_NAME` and `PROTON_OPTISCALER_CONFIG`). Strictly opt-in; **avoid with anti-cheat games.** |
 |                      | `PROTON_ENABLE_NGX_UPDATER`    | NVIDIA driver R620 or newer: let the driver's NGX updater (`nvngx_update.exe`) download newer DLSS versions and use them instead of the game's copies. Also sets `DXVK_NVAPI_DRS_SETTINGS` to the same DLSS overrides as `PROTON_DLSS_UPGRADE`, unless you set it yourself. Does not update Streamline, see `PROTON_STREAMLINE_UPGRADE`. |
 | `sdlinput`           | `PROTON_USE_SDL` or `PROTON_PREFER_SDL` | Uses SDL input instead of HIDRAW/Steam Input. |
 |                      | `PROTON_SONY_DUALSENSE_EDGE_AS_DUALSENSE` | Expose a native DualSense Edge as a regular DualSense to games without Edge support. Enabled automatically for Diablo IV; set to `0` to disable. Skipped when a Steam Input virtual controller is present. Physical controller identity and native reports are preserved for audio, haptics, and hotplug handling. |

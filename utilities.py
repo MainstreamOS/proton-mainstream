@@ -1,5 +1,6 @@
 """Various utility functions for use in the proton script"""
 
+import importlib.util
 import io
 import sys
 import os
@@ -10,6 +11,7 @@ from dataclasses import dataclass
 from functools import cache
 from itertools import groupby
 from pathlib import Path
+from typing import Callable
 
 from vulkan import (
     VulkanPhysicalDeviceFeatures,
@@ -91,30 +93,26 @@ def log_environment(env: dict, log_file: io.TextIOWrapper):
     log_file.write('Inherited environment\n')
     for var in (name for name in (
         'DISPLAY',
-        'DXVK_FILTER_DEVICE_NAME',
-        'DXVK_FILTER_DEVICE_UUID',
         '__NV_PRIME_RENDER_OFFLOAD',
         '__VK_LAYER_NV_optimus',
         '__GLX_VENDOR_LIBRARY_NAME',
-        'DXVK_CONFIG',
-        'VKD3D_CONFIG',
-        'MANGOHUD',
-        'PROTON_DISCORD_BRIDGE',
-        'PROTON_DLSS_UPGRADE',
-        'PROTON_XESS_UPGRADE',
-        'PROTON_FSR3_UPGRADE',
-        'PROTON_FSR4_UPGRADE',
-        'PROTON_FFX3_UPGRADE',
-        'PROTON_FFX4_UPGRADE',
-        'PROTON_USE_OPTISCALER',
-        'PROTON_OPTISCALER_CONFIG',
-        'PROTON_OPTISCALER_NAME',
-        'PROTON_MLFG_UPGRADE',
-        'PROTON_LOCAL_SHADER_CACHE',
-        'WINE_OPTISCALER_NAME',
-        'WINE_CANONICAL_HOLE',
     ) if name in env):
         log_file.write(var + ": " + env[var] + "\n")
+    for var in sorted(name for name in env if name.startswith((
+        "PROTON",
+        "WINE",
+        "DXVK",
+        "VKD3D",
+        "MANGOHUD"
+    ))):
+        log_file.write(var + ": " + env[var] + "\n")
+
+
+def add_vk_implicit_layer(method: Callable, env: dict, path: str) -> None:
+    if 'VK_IMPLICIT_LAYER_PATH' in env:
+        method(env, "VK_IMPLICIT_LAYER_PATH", path, ":")
+    else:
+        method(env, "VK_ADD_IMPLICIT_LAYER_PATH", path, ":")
 
 
 def is_driver_loaded(d):
@@ -223,6 +221,16 @@ def primary_gpu_supports_vulkan(
     )
 
 
+def import_from_path(module_name, file_path):
+    spec = importlib.util.spec_from_file_location(module_name, file_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Could not load module '{module_name}' from '{file_path}'")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 if __name__ == '__main__':
 
     os.environ["PROTON_ADD_CONFIG"] = ""
@@ -258,4 +266,12 @@ if __name__ == '__main__':
     pass
 
 
-__all__ = ['primary_gpu_supports_vulkan', 'get_vulkan_gpus', 'log_environment', 'is_driver_loaded']
+__all__ = [
+    'add_vk_implicit_layer',
+    'get_vulkan_gpus',
+    'import_from_path',
+    'is_driver_loaded',
+    'log_environment',
+    'primary_gpu_supports_vulkan',
+    'proton_add_config',
+]

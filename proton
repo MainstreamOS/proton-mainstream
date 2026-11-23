@@ -273,8 +273,6 @@ def file_is_wine_builtin_dll(path):
                     '/lib/wine/i386-windows',
                     '/lib/wine/x86_64-unix',
                     '/lib/wine/x86_64-windows',
-                    '/lib/wine/aarch64-unix',
-                    '/lib/wine/aarch64-windows',
                     # old paths
                     '/lib/wine',
                     '/lib/wine/fakedlls',
@@ -773,16 +771,6 @@ class Proton:
         self.host_pe_arch = "x86_64-windows"
         self.wow64_pe_arch = "i386-windows"
 
-        if os.environ.get("PROTON_USE_ARM64", "1") == "1" and \
-                platform.machine() == 'aarch64' and \
-                file_exists(self.path("files/bin-arm64/"), follow_symlinks=True):
-            self.host_pe_arch = "aarch64-windows"
-            self.default_pfx_dir = self.path("files/share/default_pfx_arm64/")
-            self.bin_dir = self.path("files/bin-arm64/")
-            self.wine_bin = self.bin_dir + "wine"
-            self.xrandr_bin = self.bin_dir + "xrandr"
-            self.wineserver_bin = self.bin_dir + "wineserver"
-
     def path(self, d):
         return self.base_dir + d
 
@@ -838,8 +826,8 @@ class CompatData:
         self.prefix_dir = self.path("pfx/")
         self.creation_sync_guard = self.path("pfx/creation_sync_guard")
         self.version_file = self.path("version")
+        self.user_settings_file = os.path.join(self.base_dir, "user_settings.py")
         self.config_info_file = self.path("config_info")
-        self.fex_config_file = self.path("proton-fex-config.json")
         self.tracked_files_file = self.path("tracked_files")
         self.prefix_lock = FileLock(self.path("pfx.lock"), timeout=-1)
         self.old_machine_guid = None
@@ -1065,7 +1053,6 @@ class CompatData:
             contents = os.readlink(src)
             if os.path.dirname(contents).endswith(('/lib/wine/i386-unix', '/lib/wine/i386-windows',
                                                    '/lib/wine/x86_64-unix', '/lib/wine/x86_64-windows',
-                                                   '/lib/wine/aarch64-unix', '/lib/wine/aarch64-windows',
                                                    # old paths:
                                                    '/lib64/wine/x86_64-unix', '/lib64/wine/x86_64-windows')):
                 # wine builtin dll
@@ -1162,8 +1149,7 @@ class CompatData:
         # 1603 after winetricks has already removed mscoree.dll). A prefix created by us has
         # plain files there from wineboot, so replace the links with writable copies of our
         # library of the same name, or of the old target if we don't ship one.
-        builtin_arch_dirs = ('i386-unix', 'i386-windows', 'x86_64-unix', 'x86_64-windows',
-                             'aarch64-unix', 'aarch64-windows')
+        builtin_arch_dirs = ('i386-unix', 'i386-windows', 'x86_64-unix', 'x86_64-windows')
         own_lib_dir = os.path.realpath(g_proton.lib_dir) + "/"
         replaced = 0
         for dir_, _, files in os.walk(self.prefix_dir + "/drive_c/windows"):
@@ -1221,7 +1207,10 @@ class CompatData:
     def setup_ddraw(self, use_d7vk):
         wine_ddraw64 = g_proton.arch_pe_dir("wine", False) + "ddraw.dll"
         wine_ddraw32 = g_proton.arch_pe_dir("wine", True) + "ddraw.dll"
-        d7vk_ddraw = g_proton.arch_pe_dir("wine/d7vk", True) + "ddraw.dll"
+        use_dxvk_sarek = "dxvksarek" in g_session.compat_config and os.path.isdir(g_proton.lib_dir + "wine/dxvk-sarek")
+        d7vk_ddraw = g_proton.arch_pe_dir("wine/dxvk-sarek" if use_dxvk_sarek else "wine/d7vk", True) + "ddraw.dll"
+        if use_dxvk_sarek and not file_exists(d7vk_ddraw, follow_symlinks=True):
+            d7vk_ddraw = g_proton.arch_pe_dir("wine/d7vk", True) + "ddraw.dll"
         system32_ddraw = "drive_c/windows/system32/ddraw.dll"
         syswow64_ddraw = "drive_c/windows/syswow64/ddraw.dll"
         syswow64_wine_ddraw = "drive_c/windows/syswow64/ddraw_.dll"
@@ -1323,7 +1312,11 @@ class CompatData:
             use_wined3d = "wined3d" in g_session.compat_config
             use_dxvk_dxgi = not use_wined3d and \
                     not ("WINEDLLOVERRIDES" in g_session.env and "dxgi=b" in g_session.env["WINEDLLOVERRIDES"])
-            use_nvapi = 'disablenvapi' not in g_session.compat_config or 'forcenvapi' in g_session.compat_config
+            use_dxvk_sarek = "dxvksarek" in g_session.compat_config and os.path.isdir(g_proton.lib_dir + "wine/dxvk-sarek")
+            use_dxvk_lowlatency = ("dxvklowlatency" in g_session.compat_config or "dxvkllasync" in g_session.compat_config) and \
+                    not use_dxvk_sarek and os.path.isdir(g_proton.lib_dir + "wine/dxvk-low-latency")
+            use_vkd3d_lowlatency = "vkd3dlowlatency" in g_session.compat_config and os.path.isdir(g_proton.lib_dir + "wine/vkd3d-low-latency")
+            use_nvapi = ('disablenvapi' not in g_session.compat_config or 'forcenvapi' in g_session.compat_config) and not use_dxvk_sarek
             use_dxvk_d3d8 = "dxvkd3d8" in g_session.compat_config
 
             builtin_dll_copy = os.environ.get("PROTON_DLL_COPY",
@@ -1493,20 +1486,32 @@ class CompatData:
                     try_copy(g_proton.default_pfx_dir + "drive_c/windows/syswow64/" + f + ".dll", "drive_c/windows/syswow64",
                             prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
 
+                if use_dxvk_sarek:
+                    dxvk_path = "dxvk-sarek"
+                elif use_dxvk_lowlatency:
+                    dxvk_path = "dxvk-low-latency"
+                else:
+                    dxvk_path = "dxvk"
+
                 for f in dxvkfiles:
-                    try_copy(g_proton.arch_pe_dir("wine/dxvk", False) + f + ".dll", "drive_c/windows/system32",
+                    try_copy(g_proton.arch_pe_dir("wine/" + dxvk_path, False) + f + ".dll", "drive_c/windows/system32",
                             prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
-                    try_copy(g_proton.arch_pe_dir("wine/dxvk", True) + f + ".dll", "drive_c/windows/syswow64",
+                    try_copy(g_proton.arch_pe_dir("wine/" + dxvk_path, True) + f + ".dll", "drive_c/windows/syswow64",
                             prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
                     g_session.dlloverrides[f] = "n"
+
+                if use_vkd3d_lowlatency:
+                    vkd3d_proton_path = "vkd3d-low-latency"
+                else:
+                    vkd3d_proton_path = "vkd3d-proton"
 
                 for f in vkd3d_protonfiles:
                     optional = False
                     if f == "d3d12core":
                         optional = True
-                    try_copy(g_proton.arch_pe_dir("wine/vkd3d-proton", False) + f + ".dll", "drive_c/windows/system32",
+                    try_copy(g_proton.arch_pe_dir("wine/" + vkd3d_proton_path, False) + f + ".dll", "drive_c/windows/system32",
                             prefix=self.prefix_dir, track_file=tracked_files, link_debug=True, optional=optional)
-                    try_copy(g_proton.arch_pe_dir("wine/vkd3d-proton", True) + f + ".dll", "drive_c/windows/syswow64",
+                    try_copy(g_proton.arch_pe_dir("wine/" + vkd3d_proton_path, True) + f + ".dll", "drive_c/windows/syswow64",
                             prefix=self.prefix_dir, track_file=tracked_files, link_debug=True, optional=optional)
                     g_session.dlloverrides[f] = "n"
 
@@ -1660,9 +1665,7 @@ class CompatData:
             setup_steam_dir_drive()
             setup_openvr_paths()
 
-            # valve ffmpeg configuration below is disabled for proton-ge, we ship our own ffmpeg build.
-            # add Steam ffmpeg libraries to path
-            #prepend_to_env_str(g_session.env, ld_path_var, steam_linux_path + "/ubuntu12_64/video/:" + steam_linux_path + "/ubuntu12_32/video/:" + steam_linux_path + "steamrtarm64/video/", ":")
+            # valve ffmpeg configuration is disabled for proton-ge, we ship our own ffmpeg build.
 
     def sync_appcache(self):
         sgi = os.environ.get('SteamGameId', '')
@@ -1896,23 +1899,6 @@ default_cpu_limit = {
     "1038250"   :  "P",   # DIRT 5
 }
 
-fex_application_profiles = {
-    "292030" : { # The Witcher 3: Wild Hunt
-        "setup*": {
-            "X87ReducedPrecision": "0"
-        }
-    }
-}
-
-def get_current_cpu_affinity():
-    try:
-        affinity = os.sched_getaffinity(0)
-        if len(affinity) >= os.cpu_count():
-            return ""
-        topo_str = ",".join(map(str, list(affinity)))
-        return f"{len(affinity)}:{topo_str}"
-    except: return ""
-
 class Session:
     def __init__(self):
         self.log_file = None
@@ -2083,22 +2069,14 @@ class Session:
             self.env.setdefault("PROTON_SONY_WINDOWS_DEVICE_NAMES", "1")
 
         if "PROTON_PIPEWIRE_ALSA_PLUGIN" not in self.env:
-            if g_proton.host_pe_arch == "aarch64-windows":
-                alsa_arch = "aarch64-linux-gnu"
-            else:
-                alsa_arch = "x86_64-linux-gnu"
             self.env["PROTON_PIPEWIRE_ALSA_PLUGIN"] = os.path.join(
-                    g_proton.lib_dir, alsa_arch, "alsa-lib",
+                    g_proton.lib_dir, "x86_64-linux-gnu", "alsa-lib",
                     "libasound_module_pcm_pipewire.so")
 
         if "PROTON_CPU_TOPOLOGY" in self.env:
             self.env["WINE_CPU_TOPOLOGY"] = self.env["PROTON_CPU_TOPOLOGY"]
         elif appid in default_cpu_limit:
             self.env["WINE_CPU_TOPOLOGY"] = default_cpu_limit[appid]
-        elif "WINE_CPU_TOPOLOGY" not in self.env and platform.machine() == 'aarch64':
-            topo_str = get_current_cpu_affinity()
-            if topo_str != "":
-                self.env["WINE_CPU_TOPOLOGY"] = topo_str
 
 
         # Software MIDI synth, used only if the host has no MIDI device of its own
@@ -2162,17 +2140,10 @@ class Session:
             # Allow wine to restore this when calling an external app.
             self.env['ORIG_'+ld_path_var] = os.environ.get(ld_path_var, '')
 
-        if g_proton.host_pe_arch == "aarch64-windows":
-            ld_library_path = [
-                    g_proton.lib_dir + "aarch64-linux-gnu",
-                    g_proton.lib_dir + "x86_64-linux-gnu",
-                    g_proton.lib_dir + "i386-linux-gnu",
-            ]
-        else:
-            ld_library_path = [
-                    g_proton.lib_dir + "x86_64-linux-gnu",
-                    g_proton.lib_dir + "i386-linux-gnu",
-            ]
+        ld_library_path = [
+                g_proton.lib_dir + "x86_64-linux-gnu",
+                g_proton.lib_dir + "i386-linux-gnu",
+        ]
         prepend_to_env_str(self.env, ld_path_var, ':'.join(ld_library_path), ":")
 
         dllpaths = [g_proton.lib_dir + "vkd3d", g_proton.lib_dir + "wine"]
@@ -2264,64 +2235,6 @@ class Session:
             return default_value # logging enabled, return specified default when not found
         return False # logging disabled, all false
 
-    def launching_inno_setup_installer(self):
-        """
-        Return True if the program being launched is an Inno Setup installer
-        (used by all GOG offline installers).
-        """
-        for arg in sys.argv[2:]:
-            if not arg.lower().endswith(".exe"):
-                continue
-            path = os.path.abspath(arg)
-            try:
-                with open(path, "rb") as f:
-                    data = f.read(4 * 1024 * 1024)
-            except OSError:
-                return False
-            # "rDlPtS": setup loader offset table (Inno Setup 5.1.5 and later)
-            # "Inno" at 0x30: setup loader offset table (older versions)
-            return b"rDlPtS" in data or b"Inno Setup Setup Data" in data or data[0x30:0x34] == b"Inno"
-        return False
-
-    def generate_fex_app_config(self):
-        """
-        Translate some environment variables into FEX config which is in files.
-        """
-        app_config = {
-            "Config": {},
-            "ThunksDB": {}
-        }
-
-        # appinfo based environment variable as default
-        try:
-            app_config["Config"]["TSOEnabled"] = self.env['STEAM_FEX_TSOENABLED']
-        except (KeyError, ValueError):
-            pass
-        try:
-            app_config["Config"]["Multiblock"] = self.env['STEAM_FEX_MULTIBLOCK']
-        except (KeyError, ValueError):
-            pass
-
-        # if user has specified an override, take those values
-        try:
-            config_env = self.env['STEAM_COMPAT_FEX_CONFIG']
-            if config_env:
-                app_config["Config"]["TSOEnabled"] = "1" if ("TSOEnabled:1" in config_env) else "0"
-                app_config["Config"]["Multiblock"] = "1" if ("Multiblock:1" in config_env) else "0"
-        except KeyError:
-            pass
-
-        if "PROTON_LOG" in self.env:
-            app_config["Config"]["SilentLog"] = "0" if self.log_enabled_for("fex", True) else "1"
-
-        if "SteamGameId" in os.environ and os.environ["SteamGameId"] in fex_application_profiles:
-            try:
-                app_config["AppOverrides"] = fex_application_profiles[os.environ["SteamGameId"]]
-            except (KeyError, ValueError):
-                pass
-
-        return app_config
-
     def get_primary_monitor(self):
         try:
             result = subprocess.run(
@@ -2351,6 +2264,18 @@ class Session:
 
         #load environment overrides
         used_user_settings = {}
+        if file_exists(g_compatdata.user_settings_file, follow_symlinks=True):
+            try:
+                pfx_settings = utilities.import_from_path('pfx_settings', g_compatdata.user_settings_file)
+                for key, value in pfx_settings.user_settings.items():
+                    if key not in self.env:
+                        self.env[key] = value
+                        used_user_settings[key] = value
+            except Exception:
+                log("************************************************")
+                log("THERE IS AN ERROR IN YOUR user_settings.py FILE:")
+                log("%s" % sys.exc_info()[1])
+                log("************************************************")
         if file_exists(g_proton.user_settings_file, follow_symlinks=True):
             try:
                 import user_settings # pyright: ignore [reportMissingImports]
@@ -2432,16 +2357,26 @@ class Session:
             self.env.pop("PROTON_DISABLE_HIDRAW", None)
 
         self.check_environment("PROTON_NATIVE_AGS", "nativeags")
-        self.check_environment("PROTON_FSR3_UPGRADE", "fsr3")
+        if "PROTON_FFX3_UPGRADE" not in self.env and "PROTON_FSR3_UPGRADE" in self.env:
+            self.env["PROTON_FFX3_UPGRADE"] = self.env["PROTON_FSR3_UPGRADE"]
+        self.check_environment("PROTON_FFX3_UPGRADE", "ffx3")
+        self.check_environment("PROTON_FFX4_UPGRADE", "ffx4")
         self.check_environment("PROTON_FSR4_UPGRADE", "fsr4")
+        if "fsr4" in self.compat_config and self.dlloverrides.get("amdxc64") == "d":
+            del self.dlloverrides["amdxc64"]
         self.check_environment("PROTON_FSR4_INDICATOR", "fsr4hud")
         self.check_environment("PROTON_DLSS_UPGRADE", "dlss")
         self.check_environment("PROTON_DLSS_INDICATOR", "dlsshud")
         self.check_environment("PROTON_XESS_UPGRADE", "xess")
         self.check_environment("PROTON_STREAMLINE_UPGRADE", "streamline")
         self.check_environment("PROTON_USE_OPTISCALER", "optiscaler")
+        if not self.check_environment("PROTON_D7VK_DDRAW", "d7vkddraw"):
+            self.check_environment("PROTON_USE_D7VK", "d7vkddraw")
+        self.check_environment("PROTON_DXVK_SAREK", "dxvksarek")
+        self.check_environment("PROTON_DXVK_LOWLATENCY", "dxvklowlatency")
+        self.check_environment("PROTON_VKD3D_LOWLATENCY", "vkd3dlowlatency")
+        self.check_environment("PROTON_NATIVE_STEAM", "nativesteam")
 
-        self.check_environment("PROTON_NATIVE_AGS", "nativeags")
         # Legacy overrides only; HDR detection no longer requires either flag.
         # Preserve PROTON_USE_HDR precedence when both aliases are set.
         self.check_environment("PROTON_ENABLE_HDR", "hdr")
@@ -2468,6 +2403,26 @@ class Session:
         if "noxim" in self.compat_config:
             self.env["WINE_NO_XIM"] = "1"
 
+        use_dxvk_sarek = "dxvksarek" in self.compat_config and os.path.isdir(g_proton.lib_dir + "wine/dxvk-sarek")
+        use_dxvk_lowlatency = ("dxvklowlatency" in self.compat_config or "dxvkllasync" in self.compat_config) and \
+                not use_dxvk_sarek and os.path.isdir(g_proton.lib_dir + "wine/dxvk-low-latency")
+
+        if use_dxvk_sarek:
+            cpu_count = os.cpu_count() or 1
+            threads = max(1, cpu_count - (2 if cpu_count > 4 else (1 if cpu_count > 2 else 0)))
+            append_to_env_str(self.env, "DXVK_CONFIG", f"dxvk.numCompilerThreads={threads}", ";")
+            append_to_env_str(self.env, "DXVK_CONFIG", f"dxvk.numAsyncThreads={threads}", ";")
+            append_to_env_str(self.env, "DXVK_CONFIG", f"dxvk.numDyasyncThreads={threads}", ";")
+        elif use_dxvk_lowlatency:
+            if "dxvklowlatency" in self.compat_config:
+                self.compat_config.add("dxvkllasync")
+                self.env["DXVK_ASYNC"] = "0"
+                append_to_env_str(self.env, "DXVK_CONFIG", "dxvk.enableAsync=False", ";")
+            cpu_count = os.cpu_count() or 1
+            threads = max(1, cpu_count - (2 if cpu_count > 4 else (1 if cpu_count > 2 else 0)))
+            append_to_env_str(self.env, "DXVK_CONFIG", f"dxvk.numCompilerThreads={threads}", ";")
+            append_to_env_str(self.env, "DXVK_CONFIG", "dxvk.enableGraphicsPipelineLibrary=Auto", ";")
+
         if "nvidialibs" in self.compat_config:
             self.compat_config.add("nvcuda")
             self.compat_config.add("nvenc")
@@ -2481,19 +2436,19 @@ class Session:
 
         self.check_environment("DXVK_NVAPI_VKREFLEX", "vkreflex")
         if "vkreflex" in self.compat_config and "disablenvapi" not in self.compat_config and utilities.is_driver_loaded({'nvidia'}):
-            append_to_env_str(self.env, "VK_IMPLICIT_LAYER_PATH", g_proton.dist_dir + "share/dxvk-nvapi-vkreflex-layer/implicit_layer.d", ":")
+            utilities.add_vk_implicit_layer(prepend_to_env_str, self.env, g_proton.dist_dir + "share/dxvk-nvapi-vkreflex-layer/implicit_layer.d")
 
         self.check_environment("LOW_LATENCY_LAYER", "lowlatencylayer")
         if "lowlatencylayer" in self.compat_config:
-            append_to_env_str(self.env, "VK_IMPLICIT_LAYER_PATH", g_proton.dist_dir + "share/low_latency_layer/implicit_layer.d", ":")
+            utilities.add_vk_implicit_layer(prepend_to_env_str, self.env, g_proton.dist_dir + "share/low_latency_layer/implicit_layer.d")
 
         self.check_environment("ENABLE_VKBASALT", "vkbasalt")
         if "vkbasalt" in self.compat_config:
-            append_to_env_str(self.env, "VK_IMPLICIT_LAYER_PATH", g_proton.dist_dir + "share/vkbasalt/implicit_layer.d", ":")
+            utilities.add_vk_implicit_layer(prepend_to_env_str, self.env, g_proton.dist_dir + "share/vkbasalt/implicit_layer.d")
 
         self.check_environment("PYROVEIL", "pyroveil")
         if "pyroveil" in self.compat_config:
-            append_to_env_str(self.env, "VK_IMPLICIT_LAYER_PATH", g_proton.dist_dir + "share/pyroveil/implicit_layer.d", ":")
+            utilities.add_vk_implicit_layer(prepend_to_env_str, self.env, g_proton.dist_dir + "share/pyroveil/implicit_layer.d")
             pyroveil_config = self.env.get("PYROVEIL_CONFIG", "")
             if pyroveil_config:
                 self.env["PYROVEIL_CONFIG"] = pyroveil_config if os.path.isabs(pyroveil_config) else g_proton.dist_dir + "share/pyroveil/hacks/" + pyroveil_config
@@ -2667,6 +2622,11 @@ class Session:
             self.dlloverrides["atiadlxx"] = "b"
             self.dlloverrides["atidxx64"] = "b"
             self.dlloverrides["amd_ags_x64"] = "n"
+            self.env.setdefault("DXVK_NO_UE4_WORKAROUND", "1")
+
+        if "nativesteam" in self.compat_config:
+            self.dlloverrides.pop("steam.exe", None)
+            self.env["PROTON_DISABLE_LSTEAMCLIENT"] = "1"
 
         if "nomfdxgiman" in self.compat_config:
             self.env["WINE_DO_NOT_CREATE_DXGI_DEVICE_MANAGER"] = "1"
@@ -2763,11 +2723,10 @@ class Session:
                     winex11_available and
                     not nonzero(self.env.get("DISABLE_WINE_WAYLAND_STEAM_OVERLAY_LAYER", "0"))):
                 self.env["WINE_WAYLAND_STEAM_OVERLAY_LAYER"] = "1"
-                append_to_env_str(
+                utilities.add_vk_implicit_layer(
+                    append_to_env_str,
                     self.env,
-                    "VK_IMPLICIT_LAYER_PATH",
-                    g_proton.dist_dir + "share/steam-overlay-wayland/implicit_layer.d",
-                    ":")
+                    g_proton.dist_dir + "share/steam-overlay-wayland/implicit_layer.d")
             # Lets Wine give the driver PASS_THROUGH for HDR swapchains (Windows
             # HDR descriptions) while the Steam overlay and MangoHud still see
             # the real HDR colorspace, so they draw with correct colors.
@@ -2959,7 +2918,7 @@ class Session:
         if "nativevulkanloader" in self.compat_config:
             self.dlloverrides["vulkan-1"] = "n"
 
-        if "disablenvapi" not in self.compat_config or "forcenvapi" in self.compat_config:
+        if ("disablenvapi" not in self.compat_config or "forcenvapi" in self.compat_config) and not use_dxvk_sarek:
             self.env["DXVK_ENABLE_NVAPI"] = "1"
 
         if "forcenvapi" in self.compat_config:
@@ -2989,29 +2948,6 @@ class Session:
             else:
                 s = dll + "=" + setting
         append_to_env_str(self.env, "WINEDLLOVERRIDES", s, ";")
-
-        if platform.machine() == 'aarch64':
-            self.env.setdefault("FEX_DISKCACHE", "1")
-            if os.environ.get("SteamGameId", 0) == "1167630": # Teardown
-                # https://github.com/microsoft/mimalloc/issues/958
-                self.env["MIMALLOC_DISABLE_REDIRECT"] = "1"
-
-            if self.launching_inno_setup_installer():
-                # Inno Setup is written in Delphi, which copies memory through x87
-                # 64-bit integer loads/stores. With reduced precision those copies
-                # lose their low bits, corrupting file paths ("Path not found").
-                # The environment is inherited by the installer's second stage
-                # (is-*.tmp\setup_*.tmp), but not by later game launches.
-                self.env.setdefault("FEX_X87REDUCEDPRECISION", "0")
-
-            if not 'FEX_APP_CONFIG' in self.env:
-                # custom per-app config driven by Steam env vars
-                app_config = self.generate_fex_app_config()
-                with open(g_compatdata.fex_config_file, 'w') as f:
-                    f.write(json.dumps(app_config, indent=2))
-                self.env['FEX_APP_CONFIG'] = g_compatdata.fex_config_file
-
-            self.env["FEX_APP_CONFIG_LOCATION"] = os.path.join(g_proton.dist_dir, "share/fex-emu/")
 
     def run_proc(self, args, local_env=None):
         if local_env is None:
@@ -3052,22 +2988,16 @@ class Session:
             if len(sys.argv) >= 3 and sys.argv[2].startswith('/'):
                 log(sys.argv[2])
                 log("Executable is a unix path, launching with 'umu.exe'.")
-                if g_proton.host_pe_arch == "x86_64-windows":
-                    #run with winepreloader directly to avoid restart through start.exe
-                    self.env["WINELOADERNOEXEC"] = "1"
-                    argv = [g_proton.lib_dir + "/wine/x86_64-unix/wine-preloader", g_proton.lib_dir + "/wine/x86_64-unix/wine", "c:\\windows\\system32\\umu.exe"]
-                else:
-                    argv = [g_proton.wine_bin, "c:\\windows\\system32\\umu.exe"]
+                #run with winepreloader directly to avoid restart through start.exe
+                self.env["WINELOADERNOEXEC"] = "1"
+                argv = [g_proton.lib_dir + "/wine/x86_64-unix/wine-preloader", g_proton.lib_dir + "/wine/x86_64-unix/wine", "c:\\windows\\system32\\umu.exe"]
             else:
                 log("Executable is inside wine prefix, launching normally.")
                 argv = [g_proton.wine_bin]
         else:
-            if g_proton.host_pe_arch == "x86_64-windows":
-                #run with winepreloader directly to avoid restart through start.exe
-                self.env["WINELOADERNOEXEC"] = "1"
-                argv = [g_proton.lib_dir + "/wine/x86_64-unix/wine-preloader", g_proton.lib_dir + "/wine/x86_64-unix/wine", "c:\\windows\\system32\\steam.exe"]
-            else:
-                argv = [g_proton.wine_bin, "c:\\windows\\system32\\steam.exe"]
+            #run with winepreloader directly to avoid restart through start.exe
+            self.env["WINELOADERNOEXEC"] = "1"
+            argv = [g_proton.lib_dir + "/wine/x86_64-unix/wine-preloader", g_proton.lib_dir + "/wine/x86_64-unix/wine", "c:\\windows\\system32\\steam.exe"]
 
         rc = self.run_proc(adverb + argv + sys.argv[2:] + self.cmdlineappend)
 
@@ -3111,10 +3041,19 @@ if __name__ == "__main__":
     protonfixes.setup_frame_rate(g_session.env, append_to_env_str)
     g_session.check_environment("PROTON_LOCAL_SHADER_CACHE", "localshadercache")
     protonfixes.setup_local_shader_cache(g_session.compat_config, g_session.env)
-    g_session.check_environment("PROTON_FSR3_UPGRADE", "fsr3")
+    if "PROTON_FFX3_UPGRADE" not in g_session.env and "PROTON_FSR3_UPGRADE" in g_session.env:
+        g_session.env["PROTON_FFX3_UPGRADE"] = g_session.env["PROTON_FSR3_UPGRADE"]
+    g_session.check_environment("PROTON_FFX3_UPGRADE", "ffx3")
+    g_session.check_environment("PROTON_FFX4_UPGRADE", "ffx4")
+    if g_session.dlloverrides.get("amdxc64") != "d":
+        g_session.compat_config.add("fsr4")
     g_session.check_environment("PROTON_FSR4_UPGRADE", "fsr4")
     g_session.compat_config.add("mlfg")
     g_session.check_environment("PROTON_MLFG_UPGRADE", "mlfg")
+    if g_session.env.get("PROTON_MLFG_UPGRADE") not in {"0", None}:
+        g_session.env.setdefault("MLFG_UPGRADE", "1")
+    elif "mlfg" not in g_session.compat_config:
+        g_session.env.setdefault("MLFG_UPGRADE", "0")
     g_session.check_environment("PROTON_DLSS_UPGRADE", "dlss")
     g_session.check_environment("PROTON_XESS_UPGRADE", "xess")
     g_session.check_environment("PROTON_STREAMLINE_UPGRADE", "streamline")
@@ -3122,8 +3061,9 @@ if __name__ == "__main__":
     protonfixes.setup_upscalers(g_session.compat_config, g_session.env, g_compatdata.base_dir, g_compatdata.prefix_dir)
     protonfixes.execute()
 
-    g_compatdata.setup_ddraw("PROTON_USE_D7VK" in g_session.env
-            and nonzero(g_session.env["PROTON_USE_D7VK"]))
+    if not g_session.check_environment("PROTON_D7VK_DDRAW", "d7vkddraw"):
+        g_session.check_environment("PROTON_USE_D7VK", "d7vkddraw")
+    g_compatdata.setup_ddraw("d7vkddraw" in g_session.compat_config)
 
     #determine mode
     rc = 0

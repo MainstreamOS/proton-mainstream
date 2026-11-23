@@ -24,23 +24,7 @@ Look for lines `successfully tagged` at the bottom of the output.
 To use the just built container image for Proton build you can pass the following argument
 to `./configure.sh` (assuming you are using the same container engine, Podman or
 Docker, for both):
-`--proton-sdk-image=registry.gitlab.steamos.cloud/proton/steamrt4/sdk:latest`
-
-
-ARM64 Containers
-----------------
-
-To build:
-
-```
-make BUILD_ARCH=aarch64 proton-llvm
-```
-
-To use:
-
-```
-$PROTON_SRC/configure.sh --proton-sdk-image=registry.gitlab.steamos.cloud/proton/steamrt4/sdk/arm64:latest
-```
+`--proton-sdk-image=registry.gitlab.steamos.cloud/proton/steamrt4/sdk/x86_64:latest`
 
 
 Official Images

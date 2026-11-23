@@ -47,12 +47,12 @@ CONFIGURE_CMD := ../../configure.sh \
 	--build-name="$(_build_name)"
 
 ifneq ($(protonsdk_version),)
-CONFIGURE_CMD += --proton-sdk-image=registry.gitlab.steamos.cloud/proton/sniper/sdk:$(protonsdk_version)
+CONFIGURE_CMD += --proton-sdk-image=registry.gitlab.steamos.cloud/proton/steamrt4/sdk/x86_64:$(protonsdk_version)
 else
 protonsdk_version := $(shell grep '^STEAMRT_IMAGE ' Makefile.in|xargs echo|cut -d: -f2)
 endif
 
-enable_ccache := 1
+enable_ccache ?= 1
 ifneq ($(enable_ccache),0)
     CONFIGURE_CMD += --enable-ccache
 endif

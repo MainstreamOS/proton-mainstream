@@ -70,9 +70,6 @@
 [submodule "libpcap"]
 	path = libpcap
 	url = https://github.com/the-tcpdump-group/libpcap.git
-[submodule "FEX"]
-        path = FEX
-        url = https://github.com/FEX-Emu/FEX.git
 [submodule "glslang"]
 	path = glslang
 	url = https://github.com/KhronosGroup/glslang.git
@@ -142,3 +139,12 @@
 [submodule "piper-phonemize"]
 	path = piper-phonemize
 	url = https://github.com/shaunren/piper-phonemize
+[submodule "extras/dxvk-low-latency"]
+	path = extras/dxvk-low-latency
+	url = https://github.com/netborg-afps/dxvk-low-latency.git
+[submodule "extras/vkd3d-low-latency"]
+	path = extras/vkd3d-low-latency
+	url = https://github.com/netborg-afps/vkd3d-low-latency.git
+[submodule "extras/dxvk-sarek"]
+	path = extras/dxvk-sarek
+	url = https://github.com/pythonlover02/DXVK-Sarek.git

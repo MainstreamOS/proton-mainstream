@@ -1,0 +1,360 @@
+# Maintainer: proton-ge-custom Arch SLR contributors
+#
+# Builds GE-Proton from the local repository checkout using the official
+# SteamRT4 Steam Linux Runtime (SLR) SDK container so resulting binaries stay
+# 100% ABI-compatible with SteamRT4 (toolmanifest_x86_64.vdf require_tool_appid
+# "4183110") and strict Easy Anti-Cheat (EAC) / BattlEye anti-cheat.
+#
+# Optional build environment knobs (override via env, e.g. `_march=v3 makepkg -si`):
+#   _srcroot             Path to proton-ge-custom repo root (default: ../.. from packaging/arch)
+#   _march               CPU target: nocona (default generic x86-64) or v3 (x86-64-v3)
+#   _host_cflags         Override container HOST_CFLAGS (also honors HOST_CFLAGS env var)
+#   _host_rustflags      Override container HOST_RUSTFLAGS (also honors HOST_RUSTFLAGS env var)
+#   _container_engine    Container runtime: podman or docker (empty = auto-detect)
+#   _proton_sdk_image    Override SteamRT4 SDK container image
+#   _enable_ccache       1 to mount ccache inside the container (default: 1)
+#   _enable_wow64        1 to pass --enable-wow64 (default: 0)
+#   _without_tts         1 to pass --without-tts (default: 0)
+#   _without_nvidia_libs 1 to pass --without-nvidia-libs (default: 0)
+#   _without_extras      Comma-separated list or 'all'/'1' for --without-extras=<list>
+#   _without_vklayers    Comma-separated list or 'all'/'1' for --without-vklayers=<list>
+#   _relabel_volumes     1 to pass --relabel-volumes (SELinux) (default: 0)
+#   _unstripped          1 to build with UNSTRIPPED_BUILD=1 (default: 0)
+#   _display_name        Override Steam display_name in compatibilitytool.vdf
+
+: "${_srcroot:=../..}"
+: "${_march:=nocona}"
+: "${_host_cflags:=${HOST_CFLAGS:-}}"
+: "${_host_rustflags:=${HOST_RUSTFLAGS:-}}"
+: "${_container_engine:=}"
+: "${_proton_sdk_image:=}"
+: "${_enable_ccache:=1}"
+: "${_enable_wow64:=0}"
+: "${_without_tts:=0}"
+: "${_without_nvidia_libs:=0}"
+: "${_without_extras:=}"
+: "${_without_vklayers:=}"
+: "${_relabel_volumes:=0}"
+: "${_unstripped:=0}"
+: "${_display_name:=}"
+
+case "${_march}" in
+  nocona|x86-64|generic)
+    _default_cflags="-O2 -march=nocona -mtune=core-avx2"
+    _default_rustflags="-Copt-level=3 -Ctarget-cpu=nocona"
+    _march_label=""
+    ;;
+  v3|x86-64-v3)
+    _default_cflags="-O3 -march=x86-64-v3 -mtune=core-avx2"
+    _default_rustflags="-Copt-level=3 -Ctarget-cpu=x86-64-v3"
+    _march_label=", x86-64-v3"
+    ;;
+  v4|x86-64-v4)
+    _default_cflags="-O3 -march=x86-64-v4 -mtune=core-avx2"
+    _default_rustflags="-Copt-level=3 -Ctarget-cpu=x86-64-v4"
+    _march_label=", x86-64-v4"
+    ;;
+  *)
+    _default_cflags="-O3 -march=${_march} -mtune=core-avx2"
+    _default_rustflags="-Copt-level=3 -Ctarget-cpu=${_march}"
+    _march_label=", ${_march}"
+    ;;
+esac
+
+pkgname=proton-mainstream
+pkgver=11.13
+pkgrel=1
+pkgdesc="Compatibility tool for Steam Play based on GE-Proton with CachyOS SLR extras (proton-mainstream, SteamRT4 Steam Linux Runtime build${_march_label})"
+url="https://github.com/GloriousEggroll/proton-ge-custom"
+arch=('x86_64' 'x86_64_v3')
+license=(
+  'BSD-3-Clause'
+  'LGPL-2.1-or-later'
+  'Zlib'
+  'MIT'
+  'MPL-2.0'
+  'OFL-1.1'
+  'LicenseRef-custom'
+)
+# Never strip Windows PE (.dll/.exe) or SteamRT4 container (.so) binaries.
+options=('!strip' 'emptydirs' '!debug')
+
+depends=(
+  # 64-bit runtime dependencies
+  bash
+  coreutils
+  curl
+  dbus
+  desktop-file-utils
+  diffutils
+  freetype2
+  gdk-pixbuf2
+  glibc
+  hicolor-icon-theme
+  libgcc
+  libxcrypt
+  libxcrypt-compat
+  libxkbcommon-x11
+  lsb-release
+  lsof
+  nss
+  python
+  rtkit
+  ttf-font
+  usbutils
+  vulkan-driver
+  vulkan-icd-loader
+  xdg-user-dirs
+  xorg-xrandr
+  xz
+  # 32-bit runtime dependencies (multilib)
+  lib32-alsa-plugins
+  lib32-fontconfig
+  lib32-gcc-libs
+  lib32-glibc
+  lib32-libgl
+  lib32-libgpg-error
+  lib32-libnm
+  lib32-libva
+  lib32-libx11
+  lib32-libxcrypt
+  lib32-libxcrypt-compat
+  lib32-libxinerama
+  lib32-libxss
+  lib32-nss
+  lib32-pipewire
+  lib32-systemd
+  lib32-vulkan-driver
+  lib32-vulkan-icd-loader
+)
+
+makedepends=(
+  git
+  make
+  rsync
+)
+case "${_container_engine}" in
+  docker) makedepends+=(docker) ;;
+  podman) makedepends+=(podman) ;;
+  "")
+    if command -v podman >/dev/null 2>&1; then
+      makedepends+=(podman)
+    elif command -v docker >/dev/null 2>&1; then
+      makedepends+=(docker)
+    else
+      makedepends+=(podman)
+    fi
+    ;;
+esac
+
+optdepends=(
+  'steam: Steam client for running Windows games with Steam Play'
+  'umu-launcher: Run non-Steam games inside the Steam Linux Runtime container'
+  'NTSYNC-MODULE: Kernel NTSync synchronization driver (Linux >= 6.14)'
+)
+
+provides=('proton')
+backup=(
+  "usr/share/steam/compatibilitytools.d/${pkgname}/user_settings.py"
+)
+install="${pkgname}.install"
+
+source=(
+  'ntsync.conf'
+)
+sha256sums=('c19771ae86e7df179f6b2f4a2837d3f0cbbbba7b32baef41a3c27120c760d78f')
+
+_is_enabled() {
+  case "${1,,}" in
+    1|y|yes|true|on) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+_resolve_srcroot() {
+  local _base="${startdir:-$PWD}"
+  if [[ "${_srcroot}" = /* ]]; then
+    realpath -m "${_srcroot}"
+  else
+    realpath -m "${_base}/${_srcroot}"
+  fi
+}
+
+pkgver() {
+  local _src_dir _desc
+  _src_dir="$(_resolve_srcroot)"
+
+  if git -C "${_src_dir}" rev-parse --git-dir >/dev/null 2>&1; then
+    if _desc="$(git -C "${_src_dir}" describe --tags --long --match 'GE-Proton*' 2>/dev/null)"; then
+      printf '%s\n' "${_desc}" | sed -E \
+        -e 's/^GE-Proton//' \
+        -e 's/-0-g[0-9a-f]+$//' \
+        -e 's/-([0-9]+)-g([0-9a-f]+)$/.r\1.g\2/' \
+        -e 's/-/./g'
+      return
+    fi
+    printf 'r%s.%s\n' \
+      "$(git -C "${_src_dir}" rev-list --count HEAD)" \
+      "$(git -C "${_src_dir}" rev-parse --short HEAD)"
+  elif [[ -f "${_src_dir}/VERSION" ]]; then
+    sed -E \
+      -e 's/^[[:space:]]*GE-Proton//' \
+      -e 's/[[:space:]]+$//' \
+      -e 's/-/./g' \
+      "${_src_dir}/VERSION"
+  else
+    printf '%s\n' "${pkgver}"
+  fi
+}
+
+prepare() {
+  local _src_dir
+  _src_dir="$(_resolve_srcroot)"
+
+  if [[ ! -x "${_src_dir}/configure.sh" || ! -f "${_src_dir}/Makefile.in" ]]; then
+    error "Proton source tree not found at '${_src_dir}'."
+    error "Run makepkg from packaging/arch/ or set _srcroot=/path/to/proton-ge-custom."
+    return 1
+  fi
+
+  if [[ ! -f "${_src_dir}/toolmanifest_x86_64.vdf" ]]; then
+    error "Missing toolmanifest_x86_64.vdf in '${_src_dir}' (required for SteamRT4 SLR)."
+    return 1
+  fi
+
+  if ! grep -q '"require_tool_appid"[[:space:]]*"4183110"' "${_src_dir}/toolmanifest_x86_64.vdf"; then
+    warning "toolmanifest_x86_64.vdf does not reference SteamRT4 appid 4183110."
+  fi
+
+  if [[ ! -f "${_src_dir}/compatibilitytool.vdf.template" ]]; then
+    error "Missing compatibilitytool.vdf.template in '${_src_dir}'."
+    return 1
+  fi
+
+  if [[ ! -f "${_src_dir}/wine-mono/.proton-prepared" ]]; then
+    error "Source tree is not patched/prepared yet (missing wine-mono/.proton-prepared)."
+    error "Run '(cd \"${_src_dir}\" && ./patches/protonprep-valve-staging.sh)' before running makepkg."
+    return 1
+  fi
+}
+
+build() {
+  local _src_dir _build_dir _build_name _build_cflags _build_rustflags
+  _src_dir="$(_resolve_srcroot)"
+  _build_dir="${srcdir}/build"
+  _build_name="proton-mainstream-${pkgver}"
+
+  _build_cflags="${_host_cflags:-${_default_cflags}}"
+  _build_rustflags="${_host_rustflags:-${_default_rustflags}}"
+
+  local -a _configure_args=(
+    "--build-name=${_build_name}"
+  )
+
+  if [[ -n "${_container_engine}" ]]; then
+    _configure_args+=("--container-engine=${_container_engine}")
+  fi
+  if [[ -n "${_proton_sdk_image}" ]]; then
+    _configure_args+=("--proton-sdk-image=${_proton_sdk_image}")
+  fi
+  if _is_enabled "${_enable_ccache}"; then
+    _configure_args+=("--enable-ccache")
+  fi
+  if _is_enabled "${_enable_wow64}"; then
+    _configure_args+=("--enable-wow64")
+  fi
+  if _is_enabled "${_without_tts}"; then
+    _configure_args+=("--without-tts")
+  fi
+  if _is_enabled "${_without_nvidia_libs}"; then
+    _configure_args+=("--without-nvidia-libs")
+  fi
+  if [[ -n "${_without_extras}" && "${_without_extras}" != "0" ]]; then
+    if [[ "${_without_extras}" == "1" ]]; then
+      _configure_args+=("--without-extras=all")
+    else
+      _configure_args+=("--without-extras=${_without_extras}")
+    fi
+  fi
+  if [[ -n "${_without_vklayers}" && "${_without_vklayers}" != "0" ]]; then
+    if [[ "${_without_vklayers}" == "1" ]]; then
+      _configure_args+=("--without-vklayers=all")
+    else
+      _configure_args+=("--without-vklayers=${_without_vklayers}")
+    fi
+  fi
+  if _is_enabled "${_relabel_volumes}"; then
+    _configure_args+=("--relabel-volumes")
+  fi
+
+  mkdir -p "${_build_dir}"
+  cd "${_build_dir}"
+
+  # Clean stale redist directories so `make redist` mv never nests on rebuilds.
+  rm -rf "${_build_dir}/redist" "${_build_dir}/${_build_name}"
+
+  # Pass clean SteamRT4 container CFLAGS/RUSTFLAGS rather than host makepkg.conf flags.
+  env -u CXXFLAGS -u LDFLAGS -u DEBUG_CFLAGS -u DEBUG_CXXFLAGS -u DEBUG_RUSTFLAGS \
+    CFLAGS="${_build_cflags}" \
+    RUSTFLAGS="${_build_rustflags}" \
+    "${_src_dir}/configure.sh" "${_configure_args[@]}"
+
+  local -a _make_args=(redist)
+  if _is_enabled "${_unstripped}"; then
+    _make_args=(UNSTRIPPED_BUILD=1 redist)
+  fi
+
+  env -u CFLAGS -u CXXFLAGS -u LDFLAGS -u RUSTFLAGS -u DEBUG_CFLAGS -u DEBUG_CXXFLAGS -u DEBUG_RUSTFLAGS \
+    make "${_make_args[@]}"
+}
+
+package() {
+  local _src_dir _build_dir _build_name _redist_dir _compatdir _licensedir _vdf_display_name
+  _src_dir="$(_resolve_srcroot)"
+  _build_dir="${srcdir}/build"
+  _build_name="proton-mainstream-${pkgver}"
+  _redist_dir="${_build_dir}/${_build_name}"
+  _compatdir="${pkgdir}/usr/share/steam/compatibilitytools.d/${pkgname}"
+  _licensedir="${pkgdir}/usr/share/licenses/${pkgname}"
+  _vdf_display_name="${_display_name:-proton-mainstream (${pkgver}, SLR${_march_label})}"
+
+  if [[ ! -d "${_redist_dir}" ]]; then
+    if [[ -d "${_build_dir}/dist" ]]; then
+      _redist_dir="${_build_dir}/dist"
+    else
+      error "Built Proton directory not found in '${_build_dir}'."
+      return 1
+    fi
+  fi
+
+  install -dm755 "${_compatdir}"
+  rsync --delete -arx "${_redist_dir}/" "${_compatdir}/"
+
+  if [[ ! -f "${_compatdir}/toolmanifest.vdf" ]]; then
+    error "Missing toolmanifest.vdf in packaged output; SteamRT4 SLR build appears incomplete."
+    return 1
+  fi
+
+  # Generate system-wide Steam compatibilitytool.vdf with stable internal tool name
+  # so per-game Steam selections persist seamlessly across package upgrades.
+  sed -E \
+    -e "s|##INTERNAL_TOOL_NAME##|${pkgname}|g" \
+    -e "s|##BUILD_NAME##|${_vdf_display_name}|g" \
+    "${_src_dir}/compatibilitytool.vdf.template" \
+    > "${_compatdir}/compatibilitytool.vdf"
+  chmod 644 "${_compatdir}/compatibilitytool.vdf"
+
+  # Install licenses in standard Arch location
+  install -dm755 "${_licensedir}"
+  for _lic in LICENSE LICENSE.OFL PATENTS.AV1; do
+    if [[ -f "${_compatdir}/${_lic}" ]]; then
+      mv "${_compatdir}/${_lic}" "${_licensedir}/${_lic}"
+    fi
+  done
+  if [[ -f "${_src_dir}/LICENSE.proton" ]]; then
+    install -Dm644 "${_src_dir}/LICENSE.proton" "${_licensedir}/LICENSE.proton"
+  fi
+
+  # Autoload kernel ntsync module on boot (Linux >= 6.14)
+  install -Dm644 "${srcdir}/ntsync.conf" "${pkgdir}/usr/lib/modules-load.d/10-${pkgname}.conf"
+}

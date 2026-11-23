@@ -10,17 +10,10 @@ HDR_COLORSPACE_CMAKE_ARGS = \
 
 $(eval $(call rules-source,hdr-colorspace,$(SRCDIR)/vklayers/hdr-colorspace))
 $(eval $(call rules-cmake,hdr-colorspace,x86_64,unix))
-$(eval $(call rules-cmake,hdr-colorspace,aarch64,unix))
 
 $(OBJ)/.hdr-colorspace-x86_64-post-build:
 	mkdir -p $(DST_DIR)/share/hdr-colorspace/explicit_layer.d/
 	cp -a $(HDR_COLORSPACE_x86_64_DST)/share/vulkan/explicit_layer.d/VkLayer_GE_hdr_colorspace.json \
-		$(DST_DIR)/share/hdr-colorspace/explicit_layer.d/
-	touch $@
-
-$(OBJ)/.hdr-colorspace-aarch64-post-build:
-	mkdir -p $(DST_DIR)/share/hdr-colorspace/explicit_layer.d/
-	cp -a $(HDR_COLORSPACE_aarch64_DST)/share/vulkan/explicit_layer.d/VkLayer_GE_hdr_colorspace.json \
 		$(DST_DIR)/share/hdr-colorspace/explicit_layer.d/
 	touch $@
 
