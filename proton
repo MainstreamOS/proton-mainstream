@@ -243,6 +243,56 @@ def host_gpu_vendors():
             pass
     return vendors
 
+def configure_optiscaler_non_nvidia_vulkan_spoofing(prefix_dir, env):
+    """Enable OptiScaler's VulkanExtensionSpoofing on non-NVIDIA GPUs when left at auto.
+
+    OptiScaler defaults to Dxgi=true and StreamlineSpoofing=true on AMD/Intel GPUs,
+    while leaving VulkanExtensionSpoofing=false. Hybrid DXGI+Vulkan games using NVIDIA
+    Streamline (such as Path of Exile 2) fail vkCreateDevice with VK_NVX_binary_import
+    unsupported unless VulkanExtensionSpoofing is enabled so OptiScaler advertises and
+    strips those extensions before reaching RADV/ANV.
+    """
+    vendors = host_gpu_vendors()
+    if not vendors or "0x10de" in vendors:
+        return
+
+    env_cfg = env.get("PROTON_OPTISCALER_CONFIG", "")
+    if re.search(r"(?:^|;)\s*spoofing\.vulkanextensionspoofing\s*=", env_cfg, re.IGNORECASE):
+        return
+
+    ini_path = os.path.join(prefix_dir, "drive_c/windows/system32/umu/OptiScaler.ini")
+    if not os.path.isfile(ini_path):
+        return
+
+    try:
+        with open(ini_path, "r", encoding="utf-8", errors="surrogateescape", newline="") as f:
+            lines = f.readlines()
+    except OSError as e:
+        log("Failed to read OptiScaler.ini: %s" % e)
+        return
+
+    in_spoofing = False
+    changed = False
+    out_lines = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_spoofing = stripped[1:-1].strip().lower() == "spoofing"
+        elif in_spoofing:
+            m = re.match(r"^(\s*VulkanExtensionSpoofing\s*=\s*)auto(\s*(?:[#;].*)?\r?\n?)$", line, re.IGNORECASE)
+            if m:
+                line = m.group(1) + "true" + m.group(2)
+                changed = True
+        out_lines.append(line)
+
+    if changed:
+        try:
+            with open(ini_path, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                f.writelines(out_lines)
+            log("Enabled OptiScaler Spoofing.VulkanExtensionSpoofing=true for non-NVIDIA GPU.")
+        except OSError as e:
+            log("Failed to update OptiScaler.ini: %s" % e)
+
 def prepend_to_env_str(env, variable, prepend_str, separator):
     if variable not in env:
         env[variable] = prepend_str
@@ -3059,6 +3109,8 @@ if __name__ == "__main__":
     g_session.check_environment("PROTON_STREAMLINE_UPGRADE", "streamline")
     g_session.check_environment("PROTON_USE_OPTISCALER", "optiscaler")
     protonfixes.setup_upscalers(g_session.compat_config, g_session.env, g_compatdata.base_dir, g_compatdata.prefix_dir)
+    if "optiscaler" in g_session.compat_config:
+        configure_optiscaler_non_nvidia_vulkan_spoofing(g_compatdata.prefix_dir, g_session.env)
     protonfixes.execute()
 
     if not g_session.check_environment("PROTON_D7VK_DDRAW", "d7vkddraw"):
