@@ -754,6 +754,8 @@ apply_all_in_dir() {
     apply_patch "../patches/wine-hotfixes/pending/user32-cache-accelerator-tables.patch"
     # GTA III/VC/SA (Wine-Wayland): DirectShow intro videos drawn with GDI into a child window with a pixel format were cut out, window looked minimized (#958)
     apply_patch "../patches/wine-hotfixes/pending/win32u-keep-gdi-drawn-into-child-windows-that-have-a-pixel-format.patch"
+    # RuneScape (Wine-Wayland): GDI drawn into its Vulkan child window once stayed over the game after #958, fullscreen was black (#995)
+    apply_patch "../patches/wine-hotfixes/pending/win32u-clear-a-child-windows-gdi-over-self-region-when-it-presents.patch"
     # Battlefield 4: PunkBuster's module scans through a real handle to its own process stalled the game every few seconds (#984)
     apply_patch "../patches/wine-hotfixes/pending/kernelbase-read-own-loader-list-directly-through-real-process-handles.patch"
     # Battlefield 4 (Wine-Wayland): alt-tab and applying settings added a decoration to a mapped toplevel, a protocol error that killed the game
@@ -781,6 +783,10 @@ apply_all_in_dir() {
     apply_patch "../patches/wine-hotfixes/pending/wininet-cache-connectivity-until-network-state-changes.patch"
     # AngelWish (disc): WMA decoder creation fails without the reader's undocumented secure channel interface; stub returning success (#982)
     apply_patch "../patches/wine-hotfixes/pending/wmvcore-add-a-stub-for-the-undocumented-reader-secure-channel-interface.patch"
+    # GTA III (Wine-Wayland): in a 4:3 emulated display mode the GDI-drawn intro videos were shifted left with the desktop showing on the right
+    apply_patch "../patches/wine-hotfixes/pending/win32u-cover-the-raw-visible-rect-with-the-window-surface-in-emulated-display-modes.patch"
+    # 32-bit Vulkan games (Wine-Wayland): instance creation failed when the 64-bit only HDR colorspace layer was requested (#997)
+    apply_patch "../patches/wine-hotfixes/pending/win32u-retry-vulkan-instance-creation-without-the-hdr-colorspace-layer-if-it-cannot-be-loaded.patch"
 
     # https://github.com/GloriousEggroll/proton-ge-custom/issues/692
     # winepipewire.drv by M0n7y5 from CachyOS/wine-cachyos, adapted to this mmdevapi. Opt-in with PROTON_USE_PIPEWIRE=1.

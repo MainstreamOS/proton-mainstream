@@ -66,9 +66,9 @@ user_settings = {
     #uses async shader compilation - avoid with EAC/BattlEye anti-cheat games)
 #    "PROTON_DXVK_SAREK": "1",
 
-    #Use D7VK (or dxvk-sarek when PROTON_DXVK_SAREK=1) ddraw.dll for D3D7-or-older games
-    #(alias for PROTON_USE_D7VK)
-#    "PROTON_D7VK_DDRAW": "1",
+    #Disable D7VK (ddraw.dll for D3D7-or-older) or D8VK (d3d8.dll), both enabled by default
+#    "PROTON_NO_D7VK": "1",
+#    "PROTON_NO_D8VK": "1",
 
     #Automatically upgrade FidelityFX 3.1 SDK DLLs (set to "1" or a specific version)
 #    "PROTON_FFX3_UPGRADE": "1",

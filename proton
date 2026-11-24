@@ -1367,7 +1367,8 @@ class CompatData:
                     not use_dxvk_sarek and os.path.isdir(g_proton.lib_dir + "wine/dxvk-low-latency")
             use_vkd3d_lowlatency = "vkd3dlowlatency" in g_session.compat_config and os.path.isdir(g_proton.lib_dir + "wine/vkd3d-low-latency")
             use_nvapi = ('disablenvapi' not in g_session.compat_config or 'forcenvapi' in g_session.compat_config) and not use_dxvk_sarek
-            use_dxvk_d3d8 = "dxvkd3d8" in g_session.compat_config
+            # d3d8 uses DXVK's d8vk unless disabled, or wined3d is requested
+            use_dxvk_d3d8 = not use_wined3d and "nod8vk" not in g_session.compat_config
 
             builtin_dll_copy = os.environ.get("PROTON_DLL_COPY",
                     #dxsetup redist
@@ -2367,7 +2368,9 @@ class Session:
         if not self.check_environment("PROTON_USE_WINED3D", "wined3d"):
             self.check_environment("PROTON_USE_WINED3D11", "wined3d")
         self.check_environment("PROTON_NO_WM_DECORATION", "nowmdecoration")
-        self.check_environment("PROTON_DXVK_D3D8", "dxvkd3d8")
+        self.check_environment("PROTON_DXVK_D3D8", "dxvkd3d8") # d8vk is now the default, kept for compatibility
+        self.check_environment("PROTON_NO_D8VK", "nod8vk")
+        self.check_environment("PROTON_NO_D7VK", "nod7vk")
         self.check_environment("PROTON_NO_D3D11", "nod3d11")
         self.check_environment("PROTON_NO_D3D10", "nod3d10")
         self.check_environment("PROTON_NO_ESYNC", "noesync")
@@ -3113,9 +3116,15 @@ if __name__ == "__main__":
         configure_optiscaler_non_nvidia_vulkan_spoofing(g_compatdata.prefix_dir, g_session.env)
     protonfixes.execute()
 
-    if not g_session.check_environment("PROTON_D7VK_DDRAW", "d7vkddraw"):
-        g_session.check_environment("PROTON_USE_D7VK", "d7vkddraw")
-    g_compatdata.setup_ddraw("d7vkddraw" in g_session.compat_config)
+    # 32-bit ddraw (D3D7/6/5/3) uses D7VK (or dxvk-sarek when enabled) unless disabled,
+    # or wined3d is requested. PROTON_USE_D7VK / PROTON_D7VK_DDRAW are no longer needed
+    # to enable D7VK, though setting either to 0 still disables it for compatibility.
+    g_session.check_environment("PROTON_NO_D7VK", "nod7vk")
+    if ("PROTON_D7VK_DDRAW" in g_session.env and not nonzero(g_session.env["PROTON_D7VK_DDRAW"])) or \
+            ("PROTON_USE_D7VK" in g_session.env and not nonzero(g_session.env["PROTON_USE_D7VK"])):
+        g_session.compat_config.add("nod7vk")
+    g_compatdata.setup_ddraw("wined3d" not in g_session.compat_config and
+            "nod7vk" not in g_session.compat_config)
 
     #determine mode
     rc = 0
