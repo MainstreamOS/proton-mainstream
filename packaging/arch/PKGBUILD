@@ -339,7 +339,7 @@ package() {
   # so per-game Steam selections persist seamlessly across package upgrades.
   sed -E \
     -e "s|##INTERNAL_TOOL_NAME##|${pkgname}|g" \
-    -e "s|##BUILD_NAME##|${_vdf_display_name}|g" \
+    -e "s|##DISPLAY_NAME##|${_vdf_display_name}|g" \
     "${_src_dir}/compatibilitytool.vdf.template" \
     > "${_compatdir}/compatibilitytool.vdf"
   chmod 644 "${_compatdir}/compatibilitytool.vdf"
