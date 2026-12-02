@@ -1666,8 +1666,15 @@ all-dist: $(DIST_TOOLMANIFEST)
 COMPAT_MANIFEST_TEMPLATE := $(SRCDIR)/compatibilitytool.vdf.template
 DIST_COMPAT_MANIFEST := $(DST_BASE)/compatibilitytool.vdf
 INTERNAL_TOOL_NAME ?= $(BUILD_NAME)-proton
+# Steam lists a proton-mainstream build by its version (VERSION GE-Proton11-16 shows as "Proton Mainstream 11.16").
+MAINSTREAM_VERSION := $(shell sed -nE 's/^GE-Proton([0-9]+)-([0-9]+)$$/\1.\2/p' $(SRCDIR)/VERSION 2>/dev/null)
+ifeq ($(BUILD_NAME)$(if $(MAINSTREAM_VERSION),,-),proton-mainstream)
+DISPLAY_NAME ?= Proton Mainstream $(MAINSTREAM_VERSION)
+else
+DISPLAY_NAME ?= $(BUILD_NAME)
+endif
 $(DIST_COMPAT_MANIFEST): $(COMPAT_MANIFEST_TEMPLATE) | $(DST_DIR)
-	sed -r -e 's|##BUILD_NAME##|$(BUILD_NAME)|' -e 's|##INTERNAL_TOOL_NAME##|$(INTERNAL_TOOL_NAME)|' $< > $@
+	sed -r -e 's|##DISPLAY_NAME##|$(DISPLAY_NAME)|' -e 's|##INTERNAL_TOOL_NAME##|$(INTERNAL_TOOL_NAME)|' $< > $@
 
 all-dist: $(DIST_COMPAT_MANIFEST)
 
