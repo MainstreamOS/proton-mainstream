@@ -62,7 +62,7 @@ case "${_march}" in
 esac
 
 pkgname=proton-mainstream
-pkgver=11.16
+pkgver=11.17
 pkgrel=1
 pkgdesc="Compatibility tool for Steam Play based on GE-Proton with CachyOS SLR extras (proton-mainstream, SteamRT4 Steam Linux Runtime build${_march_label})"
 url="https://github.com/MainstreamOS/proton-mainstream"
