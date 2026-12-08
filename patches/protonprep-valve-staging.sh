@@ -403,14 +403,6 @@ apply_all_in_dir() {
     echo "WINE: -HOTFIX- Use a coarse monotonic clock for Black Ops III"
     apply_patch "../patches/wine-hotfixes/pending/ntdll-use-coarse-monotonic-clock-for-bo3.patch"
 
-    # Warcraft III 3.0: modern CERT_CHAIN_ENGINE_CONFIG used by ClientSdk login.
-    # Upstream Wine fixes for #59531 and the legacy-layout regression #59600.
-    apply_patch "../patches/wine-hotfixes/pending/crypt32-wc3-modern-chain-engine-config.patch"
-    apply_patch "../patches/wine-hotfixes/pending/crypt32-wc3-trace-chain-engine-config.patch"
-    apply_patch "../patches/wine-hotfixes/pending/crypt32-wc3-check-exclusive-flags-size.patch"
-    apply_patch "../patches/wine-hotfixes/pending/crypt32-wc3-accept-legacy-chain-engine-config.patch"
-    apply_patch "../patches/wine-hotfixes/pending/crypt32-wc3-preserve-exclusive-root-and-test-layouts.patch"
-
     echo "WINE: -HOTFIX- Support SHA-256 certificate hash properties for MTA"
     apply_patch "../patches/wine-hotfixes/mta-certificate/0001-crypt32-support-sha256-certificate-properties.patch"
 
@@ -425,6 +417,9 @@ apply_all_in_dir() {
 
     echo "WINE: -HOTFIX- Add GetFileVersionInfoByHandle version export stub"
     apply_patch "../patches/wine-hotfixes/pending/version-GetFileVersionInfoByHandle-stub.patch"
+
+    echo "WINE: -HOTFIX- Read version info from the native file when a builtin is mapped in its place (Atomfall AGS/HDR)"
+    apply_patch "../patches/wine-hotfixes/pending/kernelbase-version-info-read-native-file-for-builtin.patch"
 
     echo "WINE: -HOTFIX- Validate Winsock connect address arguments"
     apply_patch "../patches/wine-hotfixes/pending/ws2_32-validate-connect-address.patch"
@@ -584,6 +579,10 @@ apply_all_in_dir() {
     # int8_lite needs an FSR 4.1.2+ amdxcffx64.dll. Requested in #874.
     echo "WINE: -FSR4- select the FSR4 model with FSR4_MODEL"
     apply_patch "../patches/proton/fsr4-model-select.patch"
+
+    # FSR4_MODEL=int8 with DXIL_SPIRV_CONFIG=wmma_rdna3_workaround still gave the FP8 model on RDNA3 (#1074)
+    echo "WINE: -FSR4- don't report the emulated FP8 where FSR4_MODEL asks for an INT8 model"
+    apply_patch "../patches/proton/fsr4-model-int8-without-emulated-fp8.patch"
 
     # https://github.com/GloriousEggroll/proton-ge-custom/pull/759
     echo "WINE: -PERF- read QueryPerformanceCounter from the TSC in user mode (DCS World: 39 -> 62 FPS)"
@@ -944,6 +943,19 @@ apply_all_in_dir() {
     apply_patch "../patches/wine-hotfixes/pending/winewayland-set-the-size-directly-where-maximizing-leaves-a-window-too-small.patch"
     apply_patch "../patches/wine-hotfixes/pending/winewayland-give-a-window-the-non-client-area-of-the-configure-being-applied.patch"
 
+    # games with an exclusive-fullscreen and a windowed swapchain on one window (Warhammer Survivors, Unity 6 with D3D11):
+    # after winewayland-promote-retired-presenter-when-owner-stops-presenting.patch, the hidden-present patches and the ones above
+    echo "WINE: -WAYLAND- win32u, winewayland: let the presenter that presents take the window (old frame and delay after Alt+Tab from exclusive fullscreen)"
+    apply_patch "../patches/wine-hotfixes/pending/winewayland-dont-let-a-retired-presenters-stale-frame-take-the-window.patch"
+    apply_patch "../patches/wine-hotfixes/pending/winewayland-let-a-host-wsi-presenter-take-the-window-by-presenting.patch"
+    apply_patch "../patches/wine-hotfixes/pending/winewayland-keep-the-presentation-owners-surface-on-top-when-the-window-changes-hands.patch"
+    apply_patch "../patches/wine-hotfixes/pending/winewayland-keep-the-presentation-owners-sub-surface-the-newest.patch"
+    apply_patch "../patches/wine-hotfixes/pending/win32u-winewayland-take-the-window-before-the-frame-reaches-the-host.patch"
+
+    # made against the tree with every win32u vulkan.c patch above, among them the fshack FSR patch
+    echo "WINE: -FSHACK- leave the application's mutable format out of the host swapchain (black screen with WINE_FULLSCREEN_FSR=1 at a lower resolution since DXVK 14ac1eb1, #1081)"
+    apply_patch "../patches/wine-hotfixes/pending/win32u-fshack-leave-the-applications-mutable-format-out-of-the-host-swapchain.patch"
+
     # https://gitlab.winehq.org/wine/wine/-/merge_requests/12499
     echo "WINE: -PENDING- dinput: map user offsets for effect parameters (WRC 8 force feedback with Fanatec wheel bases, PR #928)"
     apply_patch "../patches/wine-hotfixes/pending/dinput-map-user-offsets-for-effect-parameters.patch"
@@ -966,15 +978,14 @@ apply_all_in_dir() {
     echo "WINE: -PLUGPLAY- tell the windows of the console session that devices changed (games did not notice a replugged controller since 11-15)"
     apply_patch "../patches/wine-hotfixes/pending/plugplay-tell-the-console-session-that-devices-changed.patch"
 
+    echo "WINE: -NTOSKRNL- handle device relation updates in the order they were requested (a reconnected controller's XInput interface came after its game controller interface, SP Football Life 2026 lost the controller, #1089)"
+    apply_patch "../patches/wine-hotfixes/pending/ntoskrnl-handle-device-relation-updates-in-the-order-they-were-requested.patch"
+
     echo "WINE: -WBEMPROX- leave removed devices out of Win32_PNPEntity (FFXIV: DualSense listed but no input in a prefix that ran with PROTON_PREFER_SDL=1 before, #1055)"
     apply_patch "../patches/wine-hotfixes/pending/wbemprox-leave-removed-devices-out-of-win32-pnpentity.patch"
 
     echo "WINE: -WINEBUS- ignore the joystick of a keyboard (it took XInput slot 0 and games switched to it when the controller was unplugged); PROTON_ENABLE_KEYBOARD_GAMEPADS=1 keeps it"
     apply_patch "../patches/wine-hotfixes/pending/winebus-ignore-the-joystick-of-a-keyboard.patch"
-
-    # after every other winewayland patch
-    echo "WINE: -WAYLAND- put off the toplevel role for server side decorations (NieR:Automata minimized itself in fullscreen mode on KDE since 11-13, #1035)"
-    apply_patch "../patches/wine-hotfixes/pending/winewayland-put-off-the-toplevel-role-for-server-side-decorations.patch"
 
     echo "WINE: -WININET- keep cookies that only have Max-Age (the FFXIV launcher forgot the saved Square Enix ID at every start)"
     apply_patch "../patches/wine-hotfixes/pending/wininet-keep-cookies-that-only-have-max-age.patch"
@@ -987,8 +998,56 @@ apply_all_in_dir() {
     apply_patch "../patches/wine-hotfixes/pending/win32u-crop-window-surfaces-to-the-screen-in-raw-coordinates.patch"
 
     echo "WINE: -WINEWAYLAND- leave a fullscreen state the compositor chose alone (#1059: Battle.net drops out of fullscreen on the first Hyprland toggle)"
-    # after the winewayland toplevel role patch above
     apply_patch "../patches/wine-hotfixes/pending/winewayland-leave-a-fullscreen-state-the-compositor-chose-alone.patch"
+
+    # after every other winewayland patch
+    # NieR:Automata minimized itself in fullscreen mode on KDE since 11-13 (#1035): its window has a caption for some milliseconds
+    echo "WINE: -WINEWAYLAND- change the decoration mode of a toplevel instead of replacing its role (#1063: a fullscreen game that minimizes itself on focus loss had no window left after Alt+Tab)"
+    apply_patch "../patches/wine-hotfixes/pending/winewayland-change-the-decoration-mode-of-a-toplevel-instead-of-replacing-its-role.patch"
+
+    # after the patch above, which changes the same functions
+    echo "WINE: -WINEWAYLAND- give a window that is minimized before it was shown its toplevel (#1063: a program that starts minimized had no window in the compositor)"
+    apply_patch "../patches/wine-hotfixes/pending/winewayland-give-a-window-that-is-minimized-before-it-was-shown-its-toplevel.patch"
+
+    # after the two patches above, which change the same functions
+    echo "WINE: -WINEWAYLAND- don't apply a configure from before a fullscreen change (#1063: a fullscreen window that takes a caption stayed as large as the screen on KWin 5.27)"
+    apply_patch "../patches/wine-hotfixes/pending/winewayland-dont-apply-a-configure-from-before-a-fullscreen-change.patch"
+
+    # after the patch above, which it changes
+    echo "WINE: -WINEWAYLAND- tell an older fullscreen configure by a sync, not by time (#1063: a window that KWin keeps fullscreen by a window rule drew in a corner)"
+    apply_patch "../patches/wine-hotfixes/pending/winewayland-tell-a-fullscreen-configure-from-before-leaving-by-a-sync.patch"
+
+    # after every patch above that changes the client surface stacking
+    echo "WINE: -WINEWAYLAND- stack the client surfaces of a toplevel's windows in the Win32 Z order (#1091: Autodesk Fusion's 3D view went black under its UI child's surface)"
+    apply_patch "../patches/wine-hotfixes/pending/winewayland-stack-the-client-surfaces-of-a-toplevels-windows-in-the-win32-z-order.patch"
+
+    # after the patch above, which it changes
+    echo "WINE: -WINEWAYLAND- ask for a minimize once the window thread is done with its calls (#975: Warframe's 2 ms minimize and restore before fullscreen made GNOME take its focus, the game minimized itself)"
+    apply_patch "../patches/wine-hotfixes/pending/winewayland-ask-for-a-minimize-once-the-window-thread-is-done-with-its-calls.patch"
+
+    echo "WINE: -WINEWAYLAND- don't recreate a popup the compositor dismissed again at the same place (#1092: Autodesk Fusion's window thread froze recreating a notification popup mutter kept dismissing)"
+    apply_patch "../patches/wine-hotfixes/pending/winewayland-dont-recreate-a-popup-dismissed-again-at-the-same-place.patch"
+
+    # stands in for upstream Wine 87997d30 ("opengl32: Unset current context on thread detach", Wine 11.12), drop once Valve's tree has it
+    echo "WINE: -OPENGL32- release the current context of an exiting thread (#1093: Autodesk Fusion's 3D views froze after a worker thread exited with the shared context current)"
+    apply_patch "../patches/wine-hotfixes/pending/opengl32-release-the-current-context-of-an-exiting-thread.patch"
+
+    # after winewayland-dont-name-character-keys-in-the-layout-key-names.patch
+    echo "WINE: -WINEWAYLAND- name the keys without a character like the Windows US layout (#1076: \"Control_L+KEY\" hotkey labels in Company of Heroes 3)"
+    apply_patch "../patches/wine-hotfixes/pending/winewayland-name-keys-like-the-windows-us-layout.patch"
+
+    # File dialogs: ExplorerBrowser lost the user's view mode on folder navigation, and classic dialog toolbar messages went to IDOK (IDC_TOOLBAR == 1)
+    echo "WINE: -PENDING- shell32, comdlg32: keep ExplorerBrowser view mode and send toolbar control messages to the toolbar"
+    apply_patch "../patches/wine-hotfixes/pending/shell32-keep-view-mode-on-explorerbrowser-navigate.patch"
+    apply_patch "../patches/wine-hotfixes/pending/comdlg32-send-toolbar-control-messages-to-toolbar.patch"
+
+    # File dialogs: shell view background context menu submenus were dropped on merge, commands missed FCIDM_BASE, and folder sort order was not remembered
+    echo "WINE: -PENDING- shell32: fix background context menu and remember per-folder sort order"
+    apply_patch "../patches/wine-hotfixes/pending/shell32-fix-background-menu-and-remember-folder-sort.patch"
+
+    # Proton's wineserver exits as soon as its last process does (master_socket_timeout 0); a client queued on its socket was reset
+    echo "WINE: -NTDLL- connect again when an exiting wineserver resets the connection (umu-protonfixes#640: winetricks corefonts failed with \"recvmsg: Connection reset by peer\")"
+    apply_patch "../patches/wine-hotfixes/pending/ntdll-connect-again-when-an-exiting-server-resets-the-connection.patch"
 
     echo "WINE: RUN AUTOCONF TOOLS/MAKE_REQUESTS"
     autoreconf -f
